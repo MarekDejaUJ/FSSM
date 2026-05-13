@@ -13,3 +13,4 @@ vignettes/*.html
 vignettes/*.pdf
 tam.csv
 data-raw/
+tests/integration/out/

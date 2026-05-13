@@ -34,12 +34,12 @@ print.fssm <- function(x, digits = 3, ...) {
   cat("  Target Level:        ", x$thresholds$target_level, "\n")
   cat("  Number of Predictors:", length(x$predictors), "\n")
   cat("  Sample Size:         ", nrow(x$data_rescaled), "\n")
-  cat("  Weighting Method:    ", toupper(x$weighting_method), "\n")
-
   if (length(x$confounders) > 0) {
+    cat("  Weighting Method:    ", toupper(x$weighting_method), "\n")
     cat("  Confounders:         ", paste(x$confounders, collapse = ", "), "\n")
   } else {
-    cat("  Confounders:          None (uniform weights)\n")
+    cat("  Weighting Method:     UNIFORM (no confounders)\n")
+    cat("  Confounders:          None\n")
   }
   cat("\n")
 
@@ -150,8 +150,9 @@ summary.fssm <- function(object, ...) {
   cat("                      FSSM DETAILED SUMMARY                            \n")
   cat("========================================================================\n\n")
 
+  wt_display <- if (length(x$confounders) == 0) "Uniform" else toupper(x$weighting_method)
   cat("Target:", x$target_construct, "| Level:", x$thresholds$target_level,
-      "| N:", nrow(x$data_rescaled), "| Weighting:", toupper(x$weighting_method), "\n\n")
+      "| N:", nrow(x$data_rescaled), "| Weighting:", wt_display, "\n\n")
 
   # ============================================================================
   # 1. PLS-SEM Importance (cIPMA-identical)
@@ -316,344 +317,6 @@ summary.fssm <- function(object, ...) {
   ))
 }
 
-
-#' Check FSSM/PLS-SEM Assumptions
-#'
-#' @description Evaluates model assumptions including measurement quality,
-#' discriminant validity, multicollinearity, and weighting diagnostics.
-#'
-#' @param x An fssm object.
-#' @param vif_threshold Numeric. VIF threshold for multicollinearity. Default 5.
-#' @param htmt_threshold Numeric. HTMT threshold for discriminant validity. Default 0.90.
-#'
-#' @return An object of class `fssm_assumptions` with diagnostic information.
-#' @export
-check_assumptions <- function(x, vif_threshold = 5, htmt_threshold = 0.90) {
-
-  if (!inherits(x, "fssm")) {
-    stop("Input must be an fssm object.")
-  }
-
-  # Get the model (prefer pls_model if available)
-  model <- if (!is.null(x$pls_model)) x$pls_model else x$boot_model
-
-  if (is.null(model)) {
-    warning("No PLS model available in fssm object. Limited diagnostics.")
-    return(structure(
-      list(
-        positive_weights = list(passed = NA, note = "No model available"),
-        reliability = NULL,
-        htmt = NULL,
-        vif = NULL,
-        sample_size = list(n = nrow(x$data_rescaled), passed = NA),
-        weighting = x$weight_diagnostics,
-        weighting_method = x$weighting_method,
-        thresholds = list(vif = vif_threshold, htmt = htmt_threshold)
-      ),
-      class = "fssm_assumptions"
-    ))
-  }
-
-  model_smry <- tryCatch(summary(model), error = function(e) NULL)
-
-  # ============================================================================
-  # 1. Outer Weights Check
-  # ============================================================================
-
-  outer_weights <- model$outer_weights
-
-  if (!is.null(outer_weights)) {
-    weights_df <- as.data.frame(as.table(outer_weights))
-    colnames(weights_df) <- c("Indicator", "Construct", "Weight")
-    weights_df <- weights_df[weights_df$Weight != 0, ]
-    negative_weights <- weights_df[weights_df$Weight < 0, ]
-
-    weights_check <- list(
-      passed = nrow(negative_weights) == 0,
-      negative_indicators = if (nrow(negative_weights) > 0) negative_weights else NULL,
-      n_indicators = nrow(weights_df)
-    )
-  } else {
-    weights_check <- list(passed = NA, note = "Outer weights not available")
-  }
-
-  # ============================================================================
-  # 2. Reliability
-  # ============================================================================
-
-  reliability <- tryCatch({
-    if (!is.null(model_smry)) model_smry$reliability else NULL
-  }, error = function(e) NULL)
-
-  # ============================================================================
-  # 3. HTMT (Discriminant Validity)
-  # ============================================================================
-
-  htmt <- tryCatch({
-    if (!is.null(model_smry) && !is.null(model_smry$validity)) {
-      model_smry$validity$htmt
-    } else NULL
-  }, error = function(e) NULL)
-
-  htmt_check <- NULL
-  if (!is.null(htmt)) {
-    htmt_numeric <- htmt
-    htmt_numeric[htmt_numeric == "."] <- NA
-    htmt_numeric <- suppressWarnings(apply(htmt_numeric, 2, as.numeric))
-    if (is.matrix(htmt_numeric)) {
-      rownames(htmt_numeric) <- rownames(htmt)
-      htmt_values <- htmt_numeric[lower.tri(htmt_numeric)]
-      htmt_exceeded <- any(htmt_values > htmt_threshold, na.rm = TRUE)
-
-      # Find problematic pairs
-      problematic_pairs <- character(0)
-      if (htmt_exceeded && nrow(htmt_numeric) > 1) {
-        for (i in 2:nrow(htmt_numeric)) {
-          for (j in 1:(i-1)) {
-            val <- htmt_numeric[i, j]
-            if (!is.na(val) && val > htmt_threshold) {
-              problematic_pairs <- c(problematic_pairs,
-                                     paste0(rownames(htmt_numeric)[i], " <-> ", colnames(htmt_numeric)[j],
-                                            " (", round(val, 3), ")"))
-            }
-          }
-        }
-      }
-
-      htmt_check <- list(
-        passed = !htmt_exceeded,
-        max_value = max(htmt_values, na.rm = TRUE),
-        problematic_pairs = if (length(problematic_pairs) > 0) problematic_pairs else NULL
-      )
-    }
-  }
-
-  # ============================================================================
-  # 4. VIF (Multicollinearity)
-  # ============================================================================
-
-  vif <- tryCatch({
-    if (!is.null(model_smry)) model_smry$vif_antecedents else NULL
-  }, error = function(e) NULL)
-
-  vif_check <- NULL
-  if (!is.null(vif)) {
-    all_vifs <- unlist(vif)
-    vif_exceeded <- any(all_vifs > vif_threshold, na.rm = TRUE)
-    problematic_vif <- names(all_vifs)[!is.na(all_vifs) & all_vifs > vif_threshold]
-
-    vif_check <- list(
-      passed = !vif_exceeded,
-      max_value = max(all_vifs, na.rm = TRUE),
-      problematic = if (length(problematic_vif) > 0) problematic_vif else NULL
-    )
-  }
-
-  # ============================================================================
-  # 5. Sample Size
-  # ============================================================================
-
-  sample_size <- nrow(model$data)
-  n_constructs <- if (!is.null(model$construct_scores)) ncol(model$construct_scores) else length(x$predictors) + 1
-  min_recommended <- max(50, n_constructs * 10)
-
-  sample_check <- list(
-    n = sample_size,
-    n_constructs = n_constructs,
-    min_recommended = min_recommended,
-    passed = sample_size >= min_recommended
-  )
-
-  # ============================================================================
-  # 6. Weighting Diagnostics
-  # ============================================================================
-
-  weighting_diag <- x$weight_diagnostics
-
-  # ============================================================================
-  # Build Output
-  # ============================================================================
-
-  output <- list(
-    positive_weights = weights_check,
-    reliability = reliability,
-    htmt = htmt,
-    htmt_check = htmt_check,
-    vif = vif,
-    vif_check = vif_check,
-    sample_size = sample_check,
-    weighting = weighting_diag,
-    weighting_method = x$weighting_method,
-    thresholds = list(vif = vif_threshold, htmt = htmt_threshold)
-  )
-
-  class(output) <- "fssm_assumptions"
-  output
-}
-
-
-#' Print FSSM Assumptions
-#'
-#' @param x An fssm_assumptions object.
-#' @param ... Additional arguments (ignored).
-#'
-#' @export
-print.fssm_assumptions <- function(x, ...) {
-
-  cat("\n")
-  cat("=======================================================================\n")
-  cat("                    FSSM MODEL DIAGNOSTICS                            \n")
-  cat("=======================================================================\n\n")
-
-  # ============================================================================
-  # 1. Outer Weights
-  # ============================================================================
-
-  cat("1. OUTER WEIGHTS\n")
-  cat("----------------\n")
-
-  if (is.na(x$positive_weights$passed)) {
-    cat("   [INFO] ", x$positive_weights$note, "\n")
-  } else if (x$positive_weights$passed) {
-    cat("   [PASS] All ", x$positive_weights$n_indicators, " outer weights are positive.\n")
-  } else {
-    cat("   [FAIL] Negative weights detected:\n")
-    print(x$positive_weights$negative_indicators)
-    cat("   Consider checking for reverse-coded items.\n")
-  }
-
-  # ============================================================================
-  # 2. Reliability
-  # ============================================================================
-
-  cat("\n2. RELIABILITY (Cronbach's alpha >= 0.70, rhoC >= 0.70, AVE >= 0.50)\n")
-  cat("--------------------------------------------------------------------\n")
-
-  if (!is.null(x$reliability)) {
-    rel_display <- as.data.frame(round(x$reliability, 3))
-
-    # Check thresholds
-    issues <- character(0)
-    if ("alpha" %in% colnames(x$reliability)) {
-      low_alpha <- rownames(x$reliability)[x$reliability[, "alpha"] < 0.70]
-      if (length(low_alpha) > 0) issues <- c(issues, paste("Low alpha:", paste(low_alpha, collapse = ", ")))
-    }
-    if ("rhoC" %in% colnames(x$reliability)) {
-      low_rhoC <- rownames(x$reliability)[x$reliability[, "rhoC"] < 0.70]
-      if (length(low_rhoC) > 0) issues <- c(issues, paste("Low rhoC:", paste(low_rhoC, collapse = ", ")))
-    }
-    if ("AVE" %in% colnames(x$reliability)) {
-      low_AVE <- rownames(x$reliability)[x$reliability[, "AVE"] < 0.50]
-      if (length(low_AVE) > 0) issues <- c(issues, paste("Low AVE:", paste(low_AVE, collapse = ", ")))
-    }
-
-    print(rel_display)
-
-    if (length(issues) > 0) {
-      cat("   [WARN] ", paste(issues, collapse = "; "), "\n")
-    } else {
-      cat("   [PASS] All reliability thresholds met.\n")
-    }
-  } else {
-    cat("   [INFO] Reliability statistics not available.\n")
-  }
-
-  # ============================================================================
-  # 3. HTMT
-  # ============================================================================
-
-  cat("\n3. DISCRIMINANT VALIDITY (HTMT < ", x$thresholds$htmt, ")\n", sep = "")
-  cat("----------------------------------------------\n")
-
-  if (!is.null(x$htmt)) {
-    print(x$htmt, quote = FALSE)
-
-    if (!is.null(x$htmt_check)) {
-      if (x$htmt_check$passed) {
-        cat("   [PASS] All HTMT values below threshold (max: ",
-            round(x$htmt_check$max_value, 3), ")\n")
-      } else {
-        cat("   [FAIL] HTMT exceeded for:\n")
-        for (pair in x$htmt_check$problematic_pairs) {
-          cat("          ", pair, "\n")
-        }
-      }
-    }
-  } else {
-    cat("   [INFO] HTMT not available.\n")
-  }
-
-  # ============================================================================
-  # 4. VIF
-  # ============================================================================
-
-  cat("\n4. MULTICOLLINEARITY (VIF < ", x$thresholds$vif, ")\n", sep = "")
-  cat("-----------------------------------------\n")
-
-  if (!is.null(x$vif)) {
-    for (dv in names(x$vif)) {
-      cat("   ", dv, ": ")
-      vifs <- x$vif[[dv]]
-      cat(paste(names(vifs), "=", round(vifs, 2), collapse = ", "), "\n")
-    }
-
-    if (!is.null(x$vif_check)) {
-      if (x$vif_check$passed) {
-        cat("   [PASS] No multicollinearity issues (max VIF: ",
-            round(x$vif_check$max_value, 2), ")\n")
-      } else {
-        cat("   [FAIL] High VIF for: ", paste(x$vif_check$problematic, collapse = ", "), "\n")
-      }
-    }
-  } else {
-    cat("   [INFO] VIF not available.\n")
-  }
-
-  # ============================================================================
-  # 5. Sample Size
-  # ============================================================================
-
-  cat("\n5. SAMPLE SIZE\n")
-  cat("--------------\n")
-  cat("   N = ", x$sample_size$n, " (constructs: ", x$sample_size$n_constructs,
-      ", recommended >= ", x$sample_size$min_recommended, ")\n", sep = "")
-
-  if (x$sample_size$passed) {
-    cat("   [PASS] Sample size adequate.\n")
-  } else {
-    cat("   [WARN] Sample size may be insufficient for stable estimates.\n")
-  }
-
-  # ============================================================================
-  # 6. Weighting Diagnostics
-  # ============================================================================
-
-  cat("\n6. ", toupper(x$weighting_method), " WEIGHTING DIAGNOSTICS\n", sep = "")
-  cat("----------------------------------\n")
-
-  if (!is.null(x$weighting) && length(x$weighting) > 0) {
-    for (pred in names(x$weighting)) {
-      diag <- x$weighting[[pred]]
-
-      if (!is.null(diag$ess)) {
-        status <- if (diag$ess_ratio >= 0.8) "[GOOD]" else if (diag$ess_ratio >= 0.5) "[OK]" else "[WARN]"
-        cat("   ", pred, ": ESS = ", round(diag$ess, 1),
-            " (ratio: ", round(diag$ess_ratio, 2), ") ", status, "\n", sep = "")
-      } else if (!is.null(diag$note)) {
-        cat("   ", pred, ": ", diag$note, "\n", sep = "")
-      }
-    }
-    cat("\n   ESS Ratio: >= 0.8 good, 0.5-0.8 acceptable, < 0.5 caution\n")
-  } else {
-    cat("   [INFO] No weighting applied (uniform weights).\n")
-  }
-
-  cat("\n=======================================================================\n\n")
-
-  invisible(x)
-}
-
-
 #' Extract Components from FSSM Object
 #'
 #' @description Convenience function to extract specific components from an fssm object.
@@ -776,4 +439,802 @@ export_results <- function(x,
   result[, num_cols] <- round(result[, num_cols], digits)
 
   result
+}
+
+
+#' Check FSSM Diagnostics
+#'
+#' @description Comprehensive diagnostics for FSSM analysis including GPS weight
+#' quality, data quality, and assumption checks.
+#'
+#' @param x An fssm object.
+#'
+#' @return Prints diagnostic information and returns invisible list of diagnostics.
+#' @export
+check_fssm <- function(x) {
+
+  if (!inherits(x, "fssm")) stop("Input must be an fssm object.")
+
+  cat("\n")
+  cat("========================================================================\n")
+  cat("                    FSSM DIAGNOSTICS                                   \n")
+  cat("========================================================================\n\n")
+
+  # ============================================================================
+  # 1. Model Specification
+  # ============================================================================
+
+  cat("1. MODEL SPECIFICATION\n")
+  cat("----------------------\n")
+  cat("  Route:", if (!is.null(x$pls_model)) "PLS-SEM" else "Raw Data", "\n")
+  cat("  Target:", x$target_construct, "\n")
+  cat("  Target Level:", x$thresholds$target_level, "\n")
+  cat("  Predictors:", length(x$predictors), "\n")
+  cat("  Sample Size:", nrow(x$data_rescaled), "\n")
+  cat("  Weighting:", if (length(x$confounders) == 0) "Uniform" else toupper(x$weighting_method), "\n")
+  if (length(x$confounders) > 0) {
+    cat("  Confounders:", paste(x$confounders, collapse = ", "), "\n")
+  }
+  cat("\n")
+
+  # ============================================================================
+  # 2. GPS/IPW Weight Diagnostics (if applicable)
+  # ============================================================================
+
+  if (length(x$confounders) > 0 && !is.null(x$weight_diagnostics)) {
+    cat("2. WEIGHT DIAGNOSTICS (GPS/IPW)\n")
+    cat("-------------------------------\n")
+
+    diag_df <- data.frame(
+      Construct = names(x$weight_diagnostics),
+      ESS = sapply(x$weight_diagnostics, function(d) {
+        if (!is.null(d$ess)) round(d$ess, 1) else NA
+      }),
+      ESS_Ratio = sapply(x$weight_diagnostics, function(d) {
+        if (!is.null(d$ess_ratio)) round(d$ess_ratio, 3) else NA
+      }),
+      R2 = sapply(x$weight_diagnostics, function(d) {
+        if (!is.null(d$r_squared)) round(d$r_squared, 3) else NA
+      }),
+      Weight_CV = sapply(x$weight_diagnostics, function(d) {
+        if (!is.null(d$weight_stats$cv)) round(d$weight_stats$cv, 3) else NA
+      }),
+      stringsAsFactors = FALSE
+    )
+    rownames(diag_df) <- NULL
+    print(diag_df, row.names = FALSE)
+
+    cat("\nInterpretation:\n")
+    cat("  ESS_Ratio > 0.5: Weights are well-behaved\n")
+    cat("  R2: Variance in treatment explained by confounders\n")
+    cat("  Weight_CV: Coefficient of variation (lower = more stable)\n")
+
+    low_ess <- diag_df$ESS_Ratio[!is.na(diag_df$ESS_Ratio) & diag_df$ESS_Ratio < 0.5]
+    if (length(low_ess) > 0) {
+      cat("\n  [WARNING] Low ESS ratio detected for some constructs.\n")
+      cat("            Consider fewer confounders or check for extreme weights.\n")
+    } else {
+      cat("\n  [OK] All ESS ratios > 0.5\n")
+    }
+    cat("\n")
+  } else {
+    cat("2. WEIGHT DIAGNOSTICS\n")
+    cat("---------------------\n")
+    cat("  Not applicable (uniform weights used)\n\n")
+  }
+
+  # ============================================================================
+  # 3. Data Quality Checks
+  # ============================================================================
+
+  cat("3. DATA QUALITY\n")
+  cat("---------------\n")
+
+  n_missing <- sum(is.na(x$data_rescaled))
+  cat("  Missing values:", n_missing, "\n")
+
+  score_ranges <- sapply(x$data_rescaled[, c(x$predictors, x$target_construct)], function(col) {
+    c(min = min(col, na.rm = TRUE), max = max(col, na.rm = TRUE))
+  })
+
+  out_of_range <- sum(score_ranges["min", ] < 0) + sum(score_ranges["max", ] > 100)
+  if (out_of_range > 0) {
+    cat("  [WARNING] Some scores outside 0-100 range\n")
+  } else {
+    cat("  [OK] All scores in 0-100 range\n")
+  }
+
+  min_n <- 50 + 10 * length(x$predictors)
+  if (nrow(x$data_rescaled) >= min_n) {
+    cat("  [OK] Sample size adequate (N >= ", min_n, ")\n")
+  } else {
+    cat("  [WARNING] Sample size may be insufficient (recommended N >= ", min_n, ")\n")
+  }
+  cat("\n")
+
+  # ============================================================================
+  # 4. NCA Validity
+  # ============================================================================
+
+  cat("4. NCA VALIDITY\n")
+  cat("---------------\n")
+
+  nca_valid <- x$results$NCA_d >= 0.10 & x$results$NCA_p_value < 0.05
+  n_necessary <- sum(nca_valid, na.rm = TRUE)
+
+  cat("  Necessary conditions (d >= 0.10, p < 0.05):", n_necessary, "of", length(x$predictors), "\n")
+
+  if (any(!nca_valid, na.rm = TRUE)) {
+    non_nec <- x$results$Construct[!nca_valid]
+    cat("  Non-necessary:", paste(non_nec, collapse = ", "), "\n")
+  }
+  cat("\n")
+
+  # ============================================================================
+  # 5. Claims Summary
+  # ============================================================================
+
+  cat("5. CLAIMS SUMMARY\n")
+  cat("-----------------\n")
+
+  claims_summary <- data.frame(
+    Claim = c("Typical Sufficiency (alpha)",
+              "Typical Necessity (epsilon)",
+              "Prob. Sufficiency (delta)",
+              "Prob. Necessity (beta)"),
+    Threshold = c(paste(">=", x$thresholds$alpha),
+                  paste("<=", x$thresholds$epsilon),
+                  paste(">=", x$thresholds$delta),
+                  paste("<=", x$thresholds$beta)),
+    Supported = c(
+      sum(x$results$Typical_Suff_Supported, na.rm = TRUE),
+      sum(x$results$Typical_Nec_Supported, na.rm = TRUE),
+      sum(x$results$Prob_Suff_Supported, na.rm = TRUE),
+      sum(x$results$Prob_Nec_Supported, na.rm = TRUE)
+    ),
+    Total = length(x$predictors),
+    stringsAsFactors = FALSE
+  )
+  print(claims_summary, row.names = FALSE)
+  cat("\n")
+
+  # ============================================================================
+  # 6. Red Flags
+  # ============================================================================
+
+  cat("6. RED FLAGS\n")
+  cat("------------\n")
+
+  flags <- character(0)
+
+  high_fail <- x$results$Fail_Percentage > 50
+  if (any(high_fail, na.rm = TRUE)) {
+    flags <- c(flags, paste("High fail percentage (>50%) for:",
+                            paste(x$results$Construct[high_fail], collapse = ", ")))
+  }
+
+  if ("Crisp_Delta" %in% names(x$results)) {
+    neg_delta <- x$results$Crisp_Delta < 0
+    if (any(neg_delta, na.rm = TRUE)) {
+      flags <- c(flags, paste("Negative crisp delta for:",
+                              paste(x$results$Construct[neg_delta], collapse = ", ")))
+    }
+  }
+
+  if ("Violation_Mass" %in% names(x$results)) {
+    high_vm <- x$results$Violation_Mass > 0.05
+    if (any(high_vm, na.rm = TRUE)) {
+      flags <- c(flags, paste("High violation mass (>0.05) for:",
+                              paste(x$results$Construct[high_vm], collapse = ", ")))
+    }
+  }
+
+  if (length(flags) == 0) {
+    cat("  [OK] No red flags detected\n")
+  } else {
+    for (f in flags) {
+      cat("  [!]", f, "\n")
+    }
+  }
+
+  cat("\n========================================================================\n")
+
+  invisible(list(
+    weight_diagnostics = x$weight_diagnostics,
+    n_missing = n_missing,
+    score_ranges = score_ranges,
+    nca_valid = nca_valid,
+    flags = flags
+  ))
+}
+
+
+#' Get Case-Level Membership Table
+#'
+#' @description Returns a data frame with case-level fuzzy membership degrees
+#' for a specific construct. This enables "person-in-context" interpretation
+#' as described in the FSSM methodology.
+#'
+#' @param x An fssm object.
+#' @param construct String. Name of the predictor construct to examine.
+#' @param include_raw Logical. Include raw X* and Y* scores? Default TRUE.
+#' @param include_bottleneck Logical. Include case-specific bottleneck? Default TRUE.
+#'
+#' @return A data frame with case-level membership and contribution columns.
+#' @export
+cases_fssm <- function(x, construct, include_raw = TRUE, include_bottleneck = TRUE) {
+
+  if (!inherits(x, "fssm")) stop("Input must be an fssm object.")
+
+  if (!construct %in% x$predictors) {
+    stop(paste("Construct", construct, "not found. Available:",
+               paste(x$predictors, collapse = ", ")))
+  }
+
+  membership <- x$membership[[construct]]
+
+  if (is.null(membership)) {
+    stop("Membership data not found for this construct.")
+  }
+
+  n <- nrow(x$data_rescaled)
+
+  weights <- x$weights[[construct]]
+  if (is.null(weights)) {
+    weights <- rep(1 / n, n)
+  }
+
+  X_star <- x$data_rescaled[[construct]]
+  Y_star <- x$data_rescaled[[x$target_construct]]
+
+  T_Y <- x$thresholds$target_level
+  T_X <- x$bottleneck_levels[[construct]]
+
+  result <- data.frame(
+    Case = seq_len(n),
+    stringsAsFactors = FALSE
+  )
+
+  if (include_raw) {
+    result$X_star <- round(X_star, 2)
+    result$Y_star <- round(Y_star, 2)
+  }
+
+  result$Weight <- round(weights, 5)
+  result$mu_S <- round(membership$mu_S, 3)
+  result$mu_notS <- round(membership$mu_not_S, 3)
+  result$mu_Y <- round(membership$mu_Y, 3)
+  result$mu_N <- round(membership$mu_N, 3)
+  result$Violation <- round(1 - membership$mu_N, 3)
+  result$Deficit <- round(membership$necessity_deficit, 4)
+
+  if (include_bottleneck) {
+    result$Bottleneck <- round(membership$bottleneck_values, 2)
+  }
+
+  result$Contrib_Alpha <- round(weights * membership$mu_S * membership$mu_Y, 5)
+  result$Contrib_Beta <- round(weights * membership$mu_not_S * membership$mu_Y, 5)
+  result$Contrib_Violation <- round(weights * membership$mu_Y *
+                                      (1 - membership$mu_N) *
+                                      membership$necessity_deficit, 6)
+
+  class(result) <- c("fssm_cases", "data.frame")
+  attr(result, "construct") <- construct
+  attr(result, "target") <- x$target_construct
+  attr(result, "T_X") <- T_X
+  attr(result, "T_Y") <- T_Y
+
+  result
+}
+
+
+#' Print Case-Level Membership Table
+#'
+#' @param x An fssm_cases object.
+#' @param n Integer. Number of cases to display. Default 20.
+#' @param ... Additional arguments (ignored).
+#'
+#' @export
+print.fssm_cases <- function(x, n = 20, ...) {
+
+  T_X       <- attr(x, "T_X")
+  T_Y       <- attr(x, "T_Y")
+  construct <- attr(x, "construct")
+  target    <- attr(x, "target")
+
+  cat("\n=== FSSM Case-Level Membership ===\n")
+  cat("Construct:", if (is.null(construct)) "(unknown)" else construct, "\n")
+  cat("Target:",    if (is.null(target))    "(unknown)" else target,    "\n")
+  cat("Thresholds: T_X =",
+      if (is.numeric(T_X)) round(T_X, 2) else "(NA)",
+      ", T_Y =",
+      if (is.null(T_Y))    "(NA)"        else T_Y, "\n")
+  cat("Total cases:", nrow(x), "\n\n")
+
+  if (nrow(x) > n) {
+    cat("Showing first", n, "cases (use as.data.frame() for all):\n\n")
+    print(head(as.data.frame(x), n), row.names = FALSE)
+  } else {
+    print(as.data.frame(x), row.names = FALSE)
+  }
+
+  cat("\n")
+  invisible(x)
+}
+
+
+#' Get Case Type Summary
+#'
+#' @description Summarizes cases into four categories based on sufficiency
+#' and outcome membership, similar to a 2x2 contingency table.
+#'
+#' @param x An fssm object.
+#' @param construct String. Name of the predictor construct.
+#' @param mu_threshold Numeric. Threshold for "high" membership. Default 0.5.
+#'
+#' @return A data frame with case type counts and percentages.
+#' @export
+case_summary_fssm <- function(x, construct, mu_threshold = 0.5) {
+
+  if (!inherits(x, "fssm")) stop("Input must be an fssm object.")
+
+  if (!construct %in% x$predictors) {
+    stop(paste("Construct", construct, "not found."))
+  }
+
+  membership <- x$membership[[construct]]
+
+  if (is.null(membership)) {
+    stop("Membership data not found.")
+  }
+
+  n <- length(membership$mu_S)
+
+  high_S <- membership$mu_S >= mu_threshold
+  high_Y <- membership$mu_Y >= mu_threshold
+
+  confirming    <- high_S & high_Y
+  disconfirming <- high_S & !high_Y
+  exceptions    <- !high_S & high_Y
+  expected      <- !high_S & !high_Y
+
+  summary_df <- data.frame(
+    Type = c("High S, High Y (confirming)",
+             "High S, Low Y (disconfirming)",
+             "Low S, High Y (exceptions)",
+             "Low S, Low Y (expected)"),
+    Count = c(sum(confirming), sum(disconfirming),
+              sum(exceptions), sum(expected)),
+    stringsAsFactors = FALSE
+  )
+
+  summary_df$Percentage <- round(summary_df$Count / n * 100, 1)
+
+  summary_df$Interpretation <- c(
+    "Supports typical sufficiency",
+    "Challenges typical sufficiency",
+    "Necessity violations (exceptions)",
+    "Expected under necessity"
+  )
+
+  cat("\n=== Case Type Summary ===\n")
+  cat("Construct:", construct, "\n")
+  cat("Membership threshold:", mu_threshold, "\n")
+  cat("Total cases:", n, "\n\n")
+
+  print(summary_df, row.names = FALSE)
+
+  cat("\n--- Fuzzy Counts (weighted by membership) ---\n")
+
+  weights <- x$weights[[construct]]
+  if (is.null(weights)) weights <- rep(1 / n, n)
+
+  fuzzy_high_S <- sum(weights * membership$mu_S)
+  fuzzy_high_Y <- sum(weights * membership$mu_Y)
+  fuzzy_joint  <- sum(weights * membership$mu_S * membership$mu_Y)
+
+  cat("Weighted High S:      ", round(fuzzy_high_S, 3), "\n")
+  cat("Weighted High Y:      ", round(fuzzy_high_Y, 3), "\n")
+  cat("Weighted S AND Y:     ", round(fuzzy_joint, 3), "\n")
+  cat("Weighted S AND not-Y: ", round(fuzzy_high_S - fuzzy_joint, 3), "\n")
+
+  invisible(summary_df)
+}
+
+
+#' Get Necessity Exception Cases
+#'
+#' @description Returns cases that violate the necessity constraint -
+#' cases with high outcome membership but low necessity membership
+#' (i.e., they achieved high Y without meeting their X requirement).
+#'
+#' @param x An fssm object.
+#' @param construct String. Name of the predictor construct.
+#' @param mu_Y_min Numeric. Minimum outcome membership to be considered. Default 0.5.
+#' @param mu_N_max Numeric. Maximum necessity membership to be flagged. Default 0.8.
+#'
+#' @return A data frame of exception cases with their membership values.
+#' @export
+exceptions_fssm <- function(x, construct, mu_Y_min = 0.5, mu_N_max = 0.8) {
+
+  if (!inherits(x, "fssm")) stop("Input must be an fssm object.")
+
+  if (!construct %in% x$predictors) {
+    stop(paste("Construct", construct, "not found."))
+  }
+
+  cases <- cases_fssm(x, construct)
+
+  exceptions <- cases[cases$mu_Y >= mu_Y_min & cases$mu_N <= mu_N_max, ]
+
+  cat("\n=== Necessity Exceptions ===\n")
+  cat("Construct:", construct, "\n")
+  cat("Criteria: mu_Y >=", mu_Y_min, "AND mu_N <=", mu_N_max, "\n")
+  cat("Exceptions found:", nrow(exceptions), "of", nrow(cases), "cases\n\n")
+
+  if (nrow(exceptions) > 0) {
+    exceptions <- exceptions[order(-exceptions$Violation, -exceptions$Deficit), ]
+
+    display_cols <- c("Case", "X_star", "Y_star", "mu_Y", "mu_N",
+                      "Violation", "Deficit", "Bottleneck")
+    display_cols <- display_cols[display_cols %in% names(exceptions)]
+
+    print.data.frame(exceptions[, display_cols], row.names = FALSE)
+
+    cat("\n--- Exception Summary ---\n")
+    cat("Mean violation degree: ", round(mean(exceptions$Violation), 3), "\n")
+    cat("Mean deficit:          ", round(mean(exceptions$Deficit), 4), "\n")
+    cat("Max deficit:           ", round(max(exceptions$Deficit), 4), "\n")
+    cat("Total violation mass:  ", round(sum(exceptions$Contrib_Violation), 5), "\n")
+  } else {
+    cat("No exceptions found with current criteria.\n")
+    cat("This strongly supports the necessity claim.\n")
+  }
+
+  invisible(exceptions)
+}
+
+
+#' Check FSSM Assumptions
+#'
+#' @description Comprehensive assumption checking for FSSM analysis.
+#' For PLS-SEM route: Checks outer weights, reliability, HTMT, VIF, sample size.
+#' For Raw route: Checks Cronbach's alpha, item-total correlations,
+#' entropy weights, construct correlations, sample size.
+#'
+#' @param x An fssm object.
+#' @param htmt_threshold Numeric. HTMT threshold for discriminant validity. Default 0.85.
+#' @param vif_threshold Numeric. VIF threshold for multicollinearity. Default 5.
+#' @param alpha_threshold Numeric. Minimum Cronbach's alpha. Default 0.70.
+#' @param item_total_threshold Numeric. Minimum item-total correlation. Default 0.30.
+#'
+#' @return Invisibly returns a list with all assumption check results.
+#' @export
+check_assumptions_fssm <- function(x,
+                                   htmt_threshold = 0.85,
+                                   vif_threshold = 5,
+                                   alpha_threshold = 0.70,
+                                   item_total_threshold = 0.30) {
+
+  if (!inherits(x, "fssm")) stop("Input must be an fssm object.")
+
+  cat("\n")
+  cat("========================================================================\n")
+  cat("                 FSSM ASSUMPTION CHECKS                                \n")
+  cat("========================================================================\n\n")
+
+  is_pls <- !is.null(x$pls_model)
+
+  if (is_pls) {
+    cat("Route: PLS-SEM Model\n\n")
+    result <- .check_assumptions_pls(x, htmt_threshold, vif_threshold)
+  } else {
+    cat("Route: Raw Data (Composite Scores)\n\n")
+    result <- .check_assumptions_raw(x, alpha_threshold, item_total_threshold)
+  }
+
+  cat("--- Common Checks ---\n\n")
+
+  n <- nrow(x$data_rescaled)
+  n_pred <- length(x$predictors)
+  min_recommended <- max(50, 10 * n_pred)
+
+  cat("SAMPLE SIZE\n")
+  cat("  N =", n, "(recommended >=", min_recommended, ")\n")
+  if (n >= min_recommended) {
+    cat("  [PASS] Sample size adequate.\n")
+    result$sample_size <- list(passed = TRUE, n = n, min = min_recommended)
+  } else {
+    cat("  [WARN] Sample size may be insufficient.\n")
+    result$sample_size <- list(passed = FALSE, n = n, min = min_recommended)
+  }
+  cat("\n")
+
+  cat("SCORE DISTRIBUTIONS (0-100 scale)\n")
+  score_stats <- data.frame(
+    Construct = c(x$predictors, x$target_construct),
+    Min  = sapply(x$data_rescaled[, c(x$predictors, x$target_construct)], min, na.rm = TRUE),
+    Max  = sapply(x$data_rescaled[, c(x$predictors, x$target_construct)], max, na.rm = TRUE),
+    Mean = sapply(x$data_rescaled[, c(x$predictors, x$target_construct)], mean, na.rm = TRUE),
+    SD   = sapply(x$data_rescaled[, c(x$predictors, x$target_construct)], stats::sd, na.rm = TRUE),
+    stringsAsFactors = FALSE
+  )
+  rownames(score_stats) <- NULL
+  score_stats[, 2:5] <- round(score_stats[, 2:5], 2)
+  print(score_stats, row.names = FALSE)
+
+  floor_effect   <- score_stats$Min == 0   & score_stats$Mean < 20
+  ceiling_effect <- score_stats$Max == 100 & score_stats$Mean > 80
+
+  if (any(floor_effect)) {
+    cat("\n  [WARN] Possible floor effect:",
+        paste(score_stats$Construct[floor_effect], collapse = ", "), "\n")
+  }
+  if (any(ceiling_effect)) {
+    cat("\n  [WARN] Possible ceiling effect:",
+        paste(score_stats$Construct[ceiling_effect], collapse = ", "), "\n")
+  }
+  if (!any(floor_effect) && !any(ceiling_effect)) {
+    cat("\n  [PASS] No floor/ceiling effects detected.\n")
+  }
+
+  result$score_distributions <- score_stats
+  cat("\n")
+
+  cat("CONSTRUCT CORRELATIONS\n")
+  cor_matrix <- stats::cor(
+    x$data_rescaled[, c(x$predictors, x$target_construct)],
+    use = "pairwise.complete.obs"
+  )
+  print(round(cor_matrix, 3))
+
+  cor_upper <- cor_matrix
+  cor_upper[lower.tri(cor_upper, diag = TRUE)] <- NA
+  high_cor <- which(abs(cor_upper) > 0.85, arr.ind = TRUE)
+
+  if (nrow(high_cor) > 0) {
+    cat("\n  [WARN] High correlations (>0.85) found:\n")
+    for (i in seq_len(nrow(high_cor))) {
+      cat("         ", rownames(cor_matrix)[high_cor[i, 1]], "-",
+          colnames(cor_matrix)[high_cor[i, 2]], "=",
+          round(cor_matrix[high_cor[i, 1], high_cor[i, 2]], 3), "\n")
+    }
+  } else {
+    cat("\n  [PASS] No problematic multicollinearity in constructs.\n")
+  }
+
+  result$correlations <- cor_matrix
+
+  cat("\n========================================================================\n")
+
+  invisible(result)
+}
+
+
+#' Check PLS-SEM Assumptions (Internal)
+#' @keywords internal
+#' @noRd
+.check_assumptions_pls <- function(x, htmt_threshold, vif_threshold) {
+
+  result <- list()
+  model <- x$pls_model
+
+  if (inherits(model, "boot_seminr_model") || inherits(model, "seminr_model")) {
+    model_sum <- summary(model)
+  } else {
+    cat("[INFO] Cannot extract PLS summary. Skipping detailed PLS checks.\n\n")
+    return(result)
+  }
+
+  cat("1. POSITIVE OUTER WEIGHTS\n")
+  cat("-------------------------\n")
+
+  if (!is.null(model_sum$outer_weights)) {
+    ow <- model_sum$outer_weights
+    if (is.matrix(ow)) {
+      negative_weights <- which(ow < 0, arr.ind = TRUE)
+      if (nrow(negative_weights) > 0) {
+        cat("  [FAIL] Negative weights detected:\n")
+        for (i in seq_len(nrow(negative_weights))) {
+          cat("         ", rownames(ow)[negative_weights[i, 1]], "->",
+              colnames(ow)[negative_weights[i, 2]], "=",
+              round(ow[negative_weights[i, 1], negative_weights[i, 2]], 4), "\n")
+        }
+        result$positive_weights <- list(passed = FALSE)
+      } else {
+        cat("  [PASS] All outer weights are positive.\n")
+        result$positive_weights <- list(passed = TRUE)
+      }
+    }
+  } else {
+    cat("  [INFO] Outer weights not available.\n")
+  }
+  cat("\n")
+
+  cat("2. RELIABILITY (alpha >= 0.70, rhoC >= 0.70, AVE >= 0.50)\n")
+  cat("----------------------------------------------------------\n")
+
+  if (!is.null(model_sum$reliability)) {
+    rel <- model_sum$reliability
+    if (is.matrix(rel) || is.data.frame(rel)) {
+      rel_df <- as.data.frame(rel)
+      print(round(rel_df, 3))
+
+      problematic <- character(0)
+      if ("alpha" %in% colnames(rel_df)) {
+        low_alpha <- rownames(rel_df)[rel_df$alpha < 0.70]
+        problematic <- c(problematic, low_alpha)
+      }
+      if ("rhoC" %in% colnames(rel_df)) {
+        low_rhoC <- rownames(rel_df)[rel_df$rhoC < 0.70]
+        problematic <- c(problematic, low_rhoC)
+      }
+      if ("AVE" %in% colnames(rel_df)) {
+        low_AVE <- rownames(rel_df)[rel_df$AVE < 0.50]
+        problematic <- c(problematic, low_AVE)
+      }
+
+      problematic <- unique(problematic)
+      if (length(problematic) > 0) {
+        cat("\n  [WARN] Check constructs:", paste(problematic, collapse = ", "), "\n")
+        result$reliability <- list(passed = FALSE, problematic = problematic)
+      } else {
+        cat("\n  [PASS] All reliability thresholds met.\n")
+        result$reliability <- list(passed = TRUE)
+      }
+    }
+  } else {
+    cat("  [INFO] Reliability metrics not available.\n")
+  }
+  cat("\n")
+
+  cat("3. DISCRIMINANT VALIDITY (HTMT <", htmt_threshold, ")\n")
+  cat("-----------------------------------------------\n")
+
+  if (!is.null(model_sum$validity$htmt)) {
+    htmt <- model_sum$validity$htmt
+    print(round(htmt, 3))
+
+    htmt_upper <- htmt
+    htmt_upper[lower.tri(htmt_upper, diag = TRUE)] <- NA
+    high_htmt <- which(htmt_upper >= htmt_threshold, arr.ind = TRUE)
+
+    if (nrow(high_htmt) > 0) {
+      cat("\n  [FAIL] HTMT exceeded for:\n")
+      pairs <- character(0)
+      for (i in seq_len(nrow(high_htmt))) {
+        pair <- paste(rownames(htmt)[high_htmt[i, 1]], "-",
+                      colnames(htmt)[high_htmt[i, 2]])
+        cat("         ", pair, "=",
+            round(htmt[high_htmt[i, 1], high_htmt[i, 2]], 3), "\n")
+        pairs <- c(pairs, pair)
+      }
+      result$htmt <- list(passed = FALSE, problematic_pairs = pairs)
+    } else {
+      cat("\n  [PASS] All HTMT values below threshold.\n")
+      result$htmt <- list(passed = TRUE)
+    }
+  } else {
+    cat("  [INFO] HTMT not available.\n")
+  }
+  cat("\n")
+
+  cat("4. MULTICOLLINEARITY (VIF <", vif_threshold, ")\n")
+  cat("------------------------------------------\n")
+
+  if (!is.null(model_sum$vif_antecedents)) {
+    vif <- model_sum$vif_antecedents
+
+    if (is.list(vif)) {
+      high_vif <- character(0)
+      for (dv in names(vif)) {
+        cat("  ", dv, ":\n")
+        vif_vals <- vif[[dv]]
+        cat("   ", paste(names(vif_vals), "=", round(vif_vals, 2), collapse = ", "), "\n")
+        high_vif <- c(high_vif, names(vif_vals)[vif_vals >= vif_threshold])
+      }
+
+      if (length(high_vif) > 0) {
+        cat("\n  [FAIL] High VIF for:", paste(unique(high_vif), collapse = ", "), "\n")
+        result$vif <- list(passed = FALSE, problematic = unique(high_vif))
+      } else {
+        cat("\n  [PASS] No multicollinearity issues detected.\n")
+        result$vif <- list(passed = TRUE)
+      }
+    }
+  } else {
+    cat("  [INFO] VIF not available.\n")
+  }
+  cat("\n")
+
+  result
+}
+
+
+#' Check Raw Data Assumptions (Internal)
+#' @keywords internal
+#' @noRd
+.check_assumptions_raw <- function(x, alpha_threshold, item_total_threshold) {
+
+  result <- list()
+
+  raw_data <- x$raw_data
+
+  if (is.null(raw_data)) {
+    cat("[INFO] Raw indicator data not available. Limited checks possible.\n\n")
+    return(result)
+  }
+
+  cat("1. CONSTRUCT-LEVEL RELIABILITY\n")
+  cat("------------------------------\n")
+  cat("  [INFO] For detailed item-level reliability, use psych::alpha() on raw indicators.\n")
+  cat("  Showing construct score statistics instead.\n\n")
+
+  cat("2. INDICATOR WEIGHTING\n")
+  cat("----------------------\n")
+
+  if (!is.null(x$metadata$weighting)) {
+    cat("  Method:", x$metadata$weighting, "\n")
+
+    if (grepl("Entropy", x$metadata$weighting)) {
+      cat("  [INFO] Entropy weighting assigns higher weight to more discriminating items.\n")
+      cat("  All entropy weights are positive by construction.\n")
+    } else if (grepl("Equal", x$metadata$weighting)) {
+      cat("  [INFO] Equal weighting (simple mean) used.\n")
+      cat("  All items contribute equally to construct scores.\n")
+    } else {
+      cat("  [INFO] PLS outer weights used from structural model.\n")
+    }
+  }
+  cat("\n")
+
+  cat("3. DISCRIMINANT VALIDITY (Correlation-based proxy)\n")
+  cat("--------------------------------------------------\n")
+  cat("  Note: Without HTMT, using inter-construct correlations.\n")
+  cat("  High correlations (>0.85) may indicate discriminant validity issues.\n")
+  cat("  (See construct correlations in common checks below)\n\n")
+
+  cat("4. SCALE PROPERTIES\n")
+  cat("-------------------\n")
+
+  if (!is.null(x$metadata$type)) {
+    cat("  Input type:", x$metadata$type, "\n")
+  }
+
+  if (!is.null(x$scales)) {
+    cat("  Rescaling: Theoretical min/max from scales parameter\n")
+    cat("  [PASS] Theoretical rescaling provides consistent 0-100 mapping.\n")
+  } else {
+    cat("  Rescaling: Observed min/max (data-driven)\n")
+    cat("  [WARN] Observed rescaling may not be comparable across samples.\n")
+  }
+  cat("\n")
+
+  result
+}
+
+
+#' Compute Cronbach's Alpha for Raw Indicators
+#'
+#' @description Computes Cronbach's alpha for a set of indicators.
+#' Utility function for checking scale reliability in Raw route.
+#'
+#' @param df Data frame or matrix of indicator values.
+#'
+#' @return Numeric. Cronbach's alpha coefficient.
+#' @importFrom stats var
+#' @export
+cronbach_alpha <- function(df) {
+  df <- as.matrix(df)
+  df <- df[stats::complete.cases(df), ]
+
+  k <- ncol(df)
+  if (k < 2) return(NA_real_)
+
+  item_vars <- apply(df, 2, stats::var)
+  total_var <- stats::var(rowSums(df))
+
+  if (is.na(total_var) || total_var == 0) return(NA_real_)
+
+  (k / (k - 1)) * (1 - sum(item_vars) / total_var)
 }

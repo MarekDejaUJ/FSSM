@@ -503,6 +503,10 @@ fssm <- function(input,
   # ========================================
   # STEP 8: Build Output Object
   # ========================================
+
+  metadata <- if (inherits(input, "fssm_object")) input$metadata
+              else list(type = "PLS-SEM", weighting = "Outer Weights (PLS)")
+
   output <- list(
     results = results,
     claims = claims_list,
@@ -521,6 +525,9 @@ fssm <- function(input,
       target_level = target_level
     ),
     data_rescaled = lv_df,
+    raw_data = raw_data,
+    metadata = metadata,
+    scales = scales,
     confounders = confounders,
     predictors = predictors,
     target_construct = target_construct,

@@ -1,8 +1,8 @@
 Package: fssm
 Type: Package
 Title: Fuzzy Subjective Structure Model for Causal Inference in Information Behaviour Research
-Version: 0.2.0
-Date: 2026-01-27
+Version: 0.3.0
+Date: 2026-05-13
 Authors@R: 
     person("Marek", "Deja", 
            email = "marek.deja@uj.edu.pl", 
@@ -16,11 +16,10 @@ Description: Implements the Fuzzy Subjective Structure Model (FSSM), a hybrid
     formalizes four distinct causal claims, typical sufficiency, typical necessity, 
     probabilistic sufficiency, and probabilistic necessity. It supports both crisp 
     (binary threshold) and fuzzy (continuous membership) formulations.
-License:  GPL-3
+License: GPL-3
 Encoding: UTF-8
 LazyData: true
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.3
 Depends: 
     R (>= 4.0.0)
 Imports:
@@ -40,3 +39,4 @@ URL: https://github.com/marekdeja/fssm,
 BugReports: https://github.com/marekdeja/fssm/issues
 Keywords: PLS-SEM, NCA, causal inference, fuzzy logic, information behaviour,
     necessity condition, sufficiency, propensity scores
+Config/roxygen2/version: 8.0.0
