@@ -12,7 +12,9 @@ fssm(
   target_level = 85,
   confounders = NULL,
   nca_rep = 10000,
-  method = c("gps", "binary", "ipw", "none"),
+  method = c("gps", "binary", "ipw", "sipw", "overlap", "matching", "ebal", "cbps",
+    "none"),
+  estimand = NULL,
   weighting = NULL,
   alpha_threshold = 0.85,
   epsilon_threshold = 0.05,
@@ -37,9 +39,13 @@ fssm(
 \item{nca_rep}{Integer. Number of permutations for NCA. Default 10000.}
 
 \item{method}{Character. The causal-weighting method to use. One of \code{"gps"}
-(default), \code{"binary"} (or its alias \code{"ipw"}), or \code{"none"}. Phase 2 of the
-CE branch will unlock additional balance-based methods. This argument
-supersedes the older \code{weighting} argument; passing both produces an error.}
+(default), \code{"binary"}, \code{"ipw"}, \code{"sipw"}, \code{"overlap"}, \code{"matching"},
+\code{"ebal"}, \code{"cbps"}, or \code{"none"}. See \code{\link[=compute_fssm_weights]{compute_fssm_weights()}} for the full
+method-to-estimand mapping. This argument supersedes the older \code{weighting}
+argument; passing both produces an error.}
+
+\item{estimand}{Optional character. Only consulted for \code{method = "ebal"},
+where it must be \code{"ATE"} (default) or \code{"ATT"}.}
 
 \item{weighting}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} Character. Either
 \code{"gps"} (default) or \code{"binary"}. Retained for backward compatibility; new

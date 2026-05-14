@@ -16,9 +16,12 @@
 #' @param confounders Character vector. Names of confounding variables for GPS weighting.
 #' @param nca_rep Integer. Number of permutations for NCA. Default 10000.
 #' @param method Character. The causal-weighting method to use. One of `"gps"`
-#'   (default), `"binary"` (or its alias `"ipw"`), or `"none"`. Phase 2 of the
-#'   CE branch will unlock additional balance-based methods. This argument
-#'   supersedes the older `weighting` argument; passing both produces an error.
+#'   (default), `"binary"`, `"ipw"`, `"sipw"`, `"overlap"`, `"matching"`,
+#'   `"ebal"`, `"cbps"`, or `"none"`. See [compute_fssm_weights()] for the full
+#'   method-to-estimand mapping. This argument supersedes the older `weighting`
+#'   argument; passing both produces an error.
+#' @param estimand Optional character. Only consulted for `method = "ebal"`,
+#'   where it must be `"ATE"` (default) or `"ATT"`.
 #' @param weighting `r lifecycle::badge("deprecated")` Character. Either
 #'   `"gps"` (default) or `"binary"`. Retained for backward compatibility; new
 #'   code should pass `method` instead. When supplied, `weighting` is mapped to
@@ -43,7 +46,9 @@ fssm <- function(input,
                  target_level = 85,
                  confounders = NULL,
                  nca_rep = 10000,
-                 method = c("gps", "binary", "ipw", "none"),
+                 method = c("gps", "binary", "ipw", "sipw", "overlap",
+                            "matching", "ebal", "cbps", "none"),
+                 estimand = NULL,
                  weighting = NULL,
                  alpha_threshold = 0.85,
                  epsilon_threshold = 0.05,
@@ -514,7 +519,9 @@ fssm <- function(input,
       T_X         = T_X,
       data        = weight_data,
       confounders = if (length(confounders) > 0L) confounders else NULL,
-      method      = use_method
+      method      = use_method,
+      estimand    = estimand,
+      trim        = c(0.01, 0.99)
     )
 
     weights_list[[pred]] <- wt_result$weights

@@ -78,19 +78,20 @@ test_that("method = 'binary' matches legacy calculate_binary_weights() exactly",
   expect_identical(w$estimand, "ATE")
 })
 
-test_that("method = 'ipw' is a label-only alias of 'binary' in Phase 1", {
+test_that("method = 'ipw' routes through WeightIt and returns ATE", {
+  skip_if_not_installed("WeightIt")
   fx <- .toy_weights_fixture()
-  w_b <- compute_fssm_weights(
-    X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
-    data = fx$dat, confounders = c("Z1", "Z2"), method = "binary"
-  )
   w_i <- compute_fssm_weights(
     X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
     data = fx$dat, confounders = c("Z1", "Z2"), method = "ipw"
   )
-  expect_equal(w_i$weights, w_b$weights)
+  expect_length(w_i$weights, fx$n)
+  expect_equal(sum(w_i$weights), 1, tolerance = 1e-12)
   expect_identical(w_i$method, "ipw")
   expect_identical(w_i$estimand, "ATE")
+  # WeightIt-backed methods always expose the propensity score for glm fits.
+  expect_false(is.null(w_i$propensity))
+  expect_length(w_i$propensity, fx$n)
 })
 
 test_that("a single confounder works for gps and binary", {
@@ -139,17 +140,8 @@ test_that("gps method requires non-NULL mu_S", {
   )
 })
 
-test_that("Phase 2+ methods produce informative errors", {
+test_that("Phase 3+ methods are still gated with informative errors", {
   fx <- .toy_weights_fixture()
-  for (m in c("sipw", "overlap", "matching", "ebal", "cbps")) {
-    expect_error(
-      compute_fssm_weights(
-        X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
-        data = fx$dat, confounders = "Z1", method = m
-      ),
-      "Phase 2"
-    )
-  }
   for (m in c("raking", "poststrat")) {
     expect_error(
       compute_fssm_weights(

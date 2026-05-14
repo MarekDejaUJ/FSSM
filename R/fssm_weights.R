@@ -10,16 +10,25 @@
 # calculate_binary_weights() are retained for backward compatibility and are
 # called by the dispatcher under the hood.
 #
-# Methods available in Phase 1:
-#   "none"   -> uniform weights (unweighted/associational analysis)
-#   "gps"    -> Generalized Propensity Score (continuous treatment)
-#   "binary" -> Binary IPW (existing implementation)
-#   "ipw"    -> alias for "binary" (same machinery in Phase 1)
+# Methods available:
+#   "none"     -> uniform weights (unweighted/associational analysis)
+#   "gps"      -> Generalized Propensity Score (continuous treatment)
+#   "binary"   -> Stabilized binary IPW via the in-house implementation
+#                  (kept byte-identical for backward compatibility)
+#
+# Phase 2 (WeightIt-backed):
+#   "ipw"      -> Basic IPW (WeightIt: method="glm", estimand="ATE")
+#   "sipw"     -> Stabilised IPW (WeightIt: method="glm", estimand="ATE",
+#                                  stabilize=TRUE)
+#   "overlap"  -> Overlap weights (WeightIt: method="glm", estimand="ATO")
+#   "matching" -> Matching weights (WeightIt: method="glm", estimand="ATT")
+#   "ebal"     -> Entropy balancing (WeightIt: method="ebal", user-supplied
+#                                     estimand: "ATE" or "ATT")
+#   "cbps"     -> Covariate balancing propensity score (WeightIt: method="cbps")
 #
 # Methods reserved for later phases (will be stopped with informative error):
-#   "sipw", "overlap", "matching", "ebal", "cbps"   -- Phase 2
-#   "raking", "poststrat"                           -- Phase 3
-#   "aipw"                                          -- Phase 4
+#   "raking", "poststrat"   -- Phase 3
+#   "aipw"                  -- Phase 4
 # ==============================================================================
 
 
@@ -41,18 +50,28 @@
 #' @param data Data frame holding the confounder variables.
 #' @param confounders Character vector of confounder column names in `data`.
 #'   If `NULL` or empty, uniform weights are returned regardless of `method`.
-#' @param method Character. One of `"none"`, `"gps"`, `"binary"`, `"ipw"` (Phase
-#'   1). Phase 2 will unlock `"sipw"`, `"overlap"`, `"matching"`, `"ebal"`,
-#'   `"cbps"`; Phase 3 will add `"raking"`, `"poststrat"`; Phase 4 will add
-#'   `"aipw"`.
-#' @param estimand Optional character. Currently only consulted by `ebal`
-#'   (Phase 2+). Ignored otherwise.
+#' @param method Character. One of:
+#'   \itemize{
+#'     \item `"none"` — uniform weights (associational).
+#'     \item `"gps"` — Generalized Propensity Score (continuous treatment).
+#'     \item `"binary"` — Stabilized binary IPW (legacy in-house implementation).
+#'     \item `"ipw"` — Basic IPW via WeightIt (ATE).
+#'     \item `"sipw"` — Stabilised IPW via WeightIt (ATE).
+#'     \item `"overlap"` — Overlap weights via WeightIt (ATO).
+#'     \item `"matching"` — Matching weights via WeightIt (ATT).
+#'     \item `"ebal"` — Entropy balancing via WeightIt (ATE or ATT, see `estimand`).
+#'     \item `"cbps"` — Covariate balancing propensity score via WeightIt (ATE).
+#'   }
+#'   Phase 3 will add `"raking"`, `"poststrat"`; Phase 4 will add `"aipw"`.
+#' @param estimand Optional character. Only consulted for `method = "ebal"`,
+#'   where it must be `"ATE"` (default) or `"ATT"`. Ignored otherwise.
 #' @param trim Numeric vector of length 2 (lower, upper quantiles) used to
 #'   winsorise the raw weights. Default `c(0.01, 0.99)`.
-#' @param stabilize Logical. Reserved for Phase 2 (`"sipw"`). Ignored in Phase 1.
-#' @param outcome_model Reserved for Phase 4 (`"aipw"`). Ignored in Phase 1.
+#' @param stabilize Logical. Reserved for finer control of WeightIt's
+#'   stabilisation behaviour (currently inferred from `method`).
+#' @param outcome_model Reserved for Phase 4 (`"aipw"`). Ignored otherwise.
 #' @param population_margins Reserved for Phase 3 (`"raking"`, `"poststrat"`).
-#'   Ignored in Phase 1.
+#'   Ignored otherwise.
 #'
 #' @return A list with the following components (the FSSM weight-provider
 #'   contract):
@@ -183,28 +202,32 @@ compute_fssm_weights <- function(X_star,
       )
     }),
 
-    "ipw" = .phase1_require_T_X(T_X, "ipw", function() {
-      .weights_binary_ipw(
-        X_star          = X_star,
-        T_X             = T_X,
-        confounder_df   = confounder_df,
-        trim_quantiles  = trim,
-        method_label    = "ipw"
-      )
-    }),
-
     # ------------------------------------------------------------------------
-    # Phase 2+: not yet implemented
+    # Phase 2: WeightIt-backed methods.
+    # `binary` (above) stays on the legacy in-house implementation so the
+    # pre-CE `weighting = "binary"` numeric output is preserved byte-for-byte.
+    # `ipw`, `sipw`, `overlap`, `matching`, `ebal`, and `cbps` all route
+    # through .weights_weightit().
     # ------------------------------------------------------------------------
+    "ipw"      = ,
     "sipw"     = ,
     "overlap"  = ,
     "matching" = ,
     "ebal"     = ,
-    "cbps"     = stop(
-      "Method '", method, "' is reserved for Phase 2 of the CE branch ",
-      "and is not yet available. Use method = 'gps', 'binary', or 'none'.",
-      call. = FALSE
-    ),
+    "cbps"     = .phase1_require_T_X(T_X, method, function() {
+      .weights_weightit(
+        X_star          = X_star,
+        T_X             = T_X,
+        confounder_df   = confounder_df,
+        method          = method,
+        estimand        = estimand,
+        trim_quantiles  = trim
+      )
+    }),
+
+    # ------------------------------------------------------------------------
+    # Phase 3+: not yet implemented
+    # ------------------------------------------------------------------------
     "raking"   = ,
     "poststrat" = stop(
       "Method '", method, "' is reserved for Phase 3 of the CE branch ",

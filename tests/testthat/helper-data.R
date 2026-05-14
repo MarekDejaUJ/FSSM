@@ -2,7 +2,8 @@
 # Loaded automatically by testthat before any test files run.
 
 # A small reproducible toy frame used by dispatcher and helper tests.
-.toy_weights_fixture <- function(seed = 1L, n = 80L) {
+# n is large enough that ebal / cbps converge on the binary indicator.
+.toy_weights_fixture <- function(seed = 1L, n = 200L) {
   withr::local_seed(seed)
   dat <- data.frame(
     Z1 = rnorm(n),

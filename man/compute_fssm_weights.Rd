@@ -35,23 +35,33 @@ methods (\code{"binary"}, \code{"ipw"}, and all Phase 2+ methods).}
 \item{confounders}{Character vector of confounder column names in \code{data}.
 If \code{NULL} or empty, uniform weights are returned regardless of \code{method}.}
 
-\item{method}{Character. One of \code{"none"}, \code{"gps"}, \code{"binary"}, \code{"ipw"} (Phase
-1). Phase 2 will unlock \code{"sipw"}, \code{"overlap"}, \code{"matching"}, \code{"ebal"},
-\code{"cbps"}; Phase 3 will add \code{"raking"}, \code{"poststrat"}; Phase 4 will add
-\code{"aipw"}.}
+\item{method}{Character. One of:
+\itemize{
+\item \code{"none"} — uniform weights (associational).
+\item \code{"gps"} — Generalized Propensity Score (continuous treatment).
+\item \code{"binary"} — Stabilized binary IPW (legacy in-house implementation).
+\item \code{"ipw"} — Basic IPW via WeightIt (ATE).
+\item \code{"sipw"} — Stabilised IPW via WeightIt (ATE).
+\item \code{"overlap"} — Overlap weights via WeightIt (ATO).
+\item \code{"matching"} — Matching weights via WeightIt (ATT).
+\item \code{"ebal"} — Entropy balancing via WeightIt (ATE or ATT, see \code{estimand}).
+\item \code{"cbps"} — Covariate balancing propensity score via WeightIt (ATE).
+}
+Phase 3 will add \code{"raking"}, \code{"poststrat"}; Phase 4 will add \code{"aipw"}.}
 
-\item{estimand}{Optional character. Currently only consulted by \code{ebal}
-(Phase 2+). Ignored otherwise.}
+\item{estimand}{Optional character. Only consulted for \code{method = "ebal"},
+where it must be \code{"ATE"} (default) or \code{"ATT"}. Ignored otherwise.}
 
 \item{trim}{Numeric vector of length 2 (lower, upper quantiles) used to
 winsorise the raw weights. Default \code{c(0.01, 0.99)}.}
 
-\item{stabilize}{Logical. Reserved for Phase 2 (\code{"sipw"}). Ignored in Phase 1.}
+\item{stabilize}{Logical. Reserved for finer control of WeightIt's
+stabilisation behaviour (currently inferred from \code{method}).}
 
-\item{outcome_model}{Reserved for Phase 4 (\code{"aipw"}). Ignored in Phase 1.}
+\item{outcome_model}{Reserved for Phase 4 (\code{"aipw"}). Ignored otherwise.}
 
 \item{population_margins}{Reserved for Phase 3 (\code{"raking"}, \code{"poststrat"}).
-Ignored in Phase 1.}
+Ignored otherwise.}
 }
 \value{
 A list with the following components (the FSSM weight-provider

@@ -525,6 +525,49 @@ check_fssm <- function(x) {
       cat("\n  [OK] All ESS ratios > 0.5\n")
     }
     cat("\n")
+
+    # ============================================================================
+    # 2b. Covariate Balance (cobalt-based, balance methods only)
+    # ============================================================================
+    # Present iff at least one predictor's diagnostics carry a balance table.
+    has_balance <- any(vapply(
+      x$weight_diagnostics,
+      function(d) !is.null(d$max_smd) && is.finite(d$max_smd),
+      logical(1)
+    ))
+
+    if (has_balance) {
+      cat("2b. COVARIATE BALANCE (max |SMD|, post-weighting)\n")
+      cat("------------------------------------------------\n")
+
+      bal_df <- data.frame(
+        Construct = names(x$weight_diagnostics),
+        Max_SMD_Unweighted = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$balance_smd_unweighted))
+            round(max(d$balance_smd_unweighted, na.rm = TRUE), 3)
+          else NA_real_
+        }, numeric(1)),
+        Max_SMD_Weighted = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$max_smd) && is.finite(d$max_smd))
+            round(d$max_smd, 3)
+          else NA_real_
+        }, numeric(1)),
+        stringsAsFactors = FALSE
+      )
+      rownames(bal_df) <- NULL
+      print(bal_df, row.names = FALSE)
+
+      worst <- max(bal_df$Max_SMD_Weighted, na.rm = TRUE)
+      if (is.finite(worst) && worst > 0.10) {
+        cat("\n  [WARNING] Max |SMD| > 0.10 detected after weighting.\n")
+        cat("            Consider an alternative method (ebal, overlap) or\n")
+        cat("            adding interaction terms / more flexible models.\n")
+      } else if (is.finite(worst)) {
+        cat("\n  [OK] All weighted max |SMD| <=", format(worst, nsmall = 3),
+            "(<= 0.10)\n")
+      }
+      cat("\n")
+    }
   } else {
     cat("2. WEIGHT DIAGNOSTICS\n")
     cat("---------------------\n")

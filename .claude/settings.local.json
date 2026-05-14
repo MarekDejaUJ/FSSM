@@ -13,7 +13,10 @@
       "Bash(Rscript tests/smoke_dispatch.R)",
       "Bash(Rscript tests/smoke_fssm.R)",
       "Bash(Rscript -e \"devtools::test\\(\\)\")",
-      "Bash(git add *)"
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(git tag *)",
+      "Bash(Rscript *)"
     ]
   }
 }
