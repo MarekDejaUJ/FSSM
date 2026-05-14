@@ -1,0 +1,355 @@
+# PLAN.md — CE Branch Implementation Roadmap
+
+## Overview
+
+Five phases, shipped as independent PRs. Each phase is independently useful and
+testable. **Do not skip phases or reorder.** Phase 1 de-risks everything; Phase 2
+delivers 80% of the value; Phase 4 is the publishable contribution.
+
+**Current status:** Phase 1 — Not started
+
+---
+
+## Phase 1 — Refactor (No New Methods)
+
+**Goal:** Build the unified dispatcher, migrate existing GPS and binary code into the
+new contract. Zero behavior change — all existing tests must pass byte-identical.
+
+**This is the de-risking step.** If this breaks anything, stop and fix before proceeding.
+
+### Tasks
+
+- [ ] **1.1 — Create branch and scaffold**
+  - `git checkout -b CE`
+  - Read existing `R/fssm.R`, `R/calculate_gps_weights.R`, `R/calculate_binary_weights.R`
+  - Understand current `weighting = c("gps", "binary")` dispatch logic
+  - Map where weights are consumed in the predictor loop
+
+- [ ] **1.2 — Create `R/fssm_weights.R` with `compute_fssm_weights()`**
+  - Implement the unified dispatcher function signature:
+    ```r
+    compute_fssm_weights(X_star, T_X, data, confounders, method, estimand,
+                          trim, stabilize, outcome_model, population_margins)
+    ```
+  - `method` accepts: `"none", "gps", "ipw", "sipw", "binary", "overlap",
+    "matching", "ebal", "cbps", "aipw", "raking", "poststrat"`
+  - For Phase 1, only `"none"`, `"gps"`, and `"binary"` are implemented;
+    others → `stop("Method '...' available in a future version")`
+  - `confounders = NULL` or `length(confounders) == 0` → uniform weights
+  - Return shape matches the contract in SKILL.md
+
+- [ ] **1.3 — Create `R/fssm_weights_helpers.R`**
+  - Move existing GPS logic into `.weights_gps()` returning contract shape
+  - Move existing binary IPW logic into `.weights_binary_ipw()` returning contract shape
+  - Add `.uniform_weights(n)` helper
+  - Add `.trim_weights(weights, quantiles)` helper
+  - Add `.common_diagnostics(weights, T_i, data, confounders)` — ESS, ESS ratio,
+    weight CV, max-to-mean ratio (skip cobalt SMD for now)
+
+- [ ] **1.4 — Wire dispatcher into `fssm()`**
+  - In `fssm()`, replace the old `if (weighting == "gps") ... else ...` block with
+    a single call to `compute_fssm_weights()`
+  - Add `method` argument to `fssm()` (alongside deprecated `weighting`)
+  - If user passes `weighting = "gps"`, map to `method = "gps"` + `.Deprecated()`
+  - If user passes `weighting = "binary"`, map to `method = "binary"` + `.Deprecated()`
+
+- [ ] **1.5 — Add `estimand` to fssm output object**
+  - The fssm result list gets a new `$estimand` field (character)
+  - `print.fssm()` displays one new line: `Estimand: ATE` (or ATT/ATO/POP/NA)
+  - `check_fssm()` references estimand in its output header
+
+- [ ] **1.6 — Tests for Phase 1**
+  - `test-weights-dispatch.R`:
+    - `compute_fssm_weights(..., method = "none")` returns uniform
+    - `compute_fssm_weights(..., method = "gps")` returns same as old `calculate_gps_weights()`
+    - `compute_fssm_weights(..., method = "binary")` returns same as old `calculate_binary_weights()`
+    - `confounders = NULL` → uniform regardless of method
+    - Return list has all required components (weights, method, estimand, propensity, diagnostics)
+  - `test-backward-compat.R`:
+    - `fssm(..., weighting = "gps")` produces identical output to pre-refactor
+    - `fssm(..., weighting = "binary")` produces identical output to pre-refactor
+    - Deprecation warning is issued
+  - Run A1 worked example, compare all four claims to known values (α, β, δ, ε)
+
+- [ ] **1.7 — `devtools::check()` passes clean**
+- [ ] **1.8 — Commit and tag: `CE-phase-1-complete`**
+
+### Acceptance Criteria
+
+- All pre-existing tests pass with zero changes
+- A1 worked example produces identical claim values
+- `print.fssm()` shows estimand
+- `weighting` argument still works with deprecation warning
+
+---
+
+## Phase 2 — WeightIt Methods
+
+**Goal:** Add sipw, overlap, matching, ebal, cbps via WeightIt. Add cobalt balance
+diagnostics. This phase delivers 80% of the methodological value.
+
+### Tasks
+
+- [ ] **2.1 — Add WeightIt and cobalt to DESCRIPTION Suggests**
+  - `Suggests: WeightIt (>= 1.0.0), cobalt (>= 4.0.0)`
+  - Verify both install cleanly: `install.packages(c("WeightIt", "cobalt"))`
+
+- [ ] **2.2 — Implement `.weights_weightit()` helper**
+  - Single helper that handles ipw, sipw, overlap, matching, ebal, cbps
+  - Maps FSSM method names to WeightIt's `method` and `estimand` args:
+    - `ipw` → `method = "ps", estimand = "ATE"`
+    - `sipw` → `method = "ps", estimand = "ATE", stabilize = TRUE`
+    - `overlap` → `method = "ps", estimand = "ATO"`
+    - `matching` → `method = "ps", estimand = "ATT"`
+    - `ebal` → `method = "ebal", estimand = user-supplied`
+    - `cbps` → `method = "cbps", estimand = "ATE"`
+  - `requireNamespace("WeightIt")` guard with informative error
+  - Returns contract-compliant list
+
+- [ ] **2.3 — Wire new methods into dispatcher**
+  - Unlock ipw, sipw, overlap, matching, ebal, cbps in `compute_fssm_weights()`
+  - All use the binary treatment indicator `T_i = as.integer(X_star >= T_X)`
+
+- [ ] **2.4 — Implement cobalt-based balance diagnostics**
+  - In `.common_diagnostics()`, add SMD before/after weighting via `cobalt::bal.tab()`
+  - Only compute when `T_i` exists (skip for gps, none)
+  - Store: `balance_smd_unweighted`, `balance_smd_weighted`, `max_smd`
+
+- [ ] **2.5 — Update `check_fssm()` for balance methods**
+  - For balance methods, print SMD table (before vs after)
+  - Flag if any `|SMD| > 0.10` after weighting
+  - For propensity methods, keep existing ESS/R² diagnostics
+
+- [ ] **2.6 — Tests for Phase 2**
+  - `test-weights-weightit.R`:
+    - Each of the 6 new methods returns contract-compliant output
+    - ESS is computed and < n (weights are non-uniform)
+    - `method = "overlap"` → `estimand == "ATO"`
+    - `method = "matching"` → `estimand == "ATT"`
+    - `method = "ebal", estimand = "ATT"` works
+  - `test-weights-balance.R`:
+    - After ebal weighting, max |SMD| < 0.10 on A1 data
+    - After overlap weighting, max |SMD| < 0.15 on A1 data
+  - `test-integration-methods.R`:
+    - Run `fssm()` with each new method on A1 data
+    - Claims are numeric, in [0, 1], and differ from uniform-weighted claims
+  - Backward compat tests still pass
+
+- [ ] **2.7 — `devtools::check()` passes clean**
+- [ ] **2.8 — Commit and tag: `CE-phase-2-complete`**
+
+### Acceptance Criteria
+
+- 6 new methods work end-to-end through `fssm()`
+- `check_fssm()` prints SMD tables for balance methods
+- WeightIt/cobalt only loaded when needed (Suggests, not Imports)
+- All Phase 1 tests still pass
+
+---
+
+## Phase 3 — Survey Methods
+
+**Goal:** Add raking and post-stratification. New argument `population_margins`.
+
+### Tasks
+
+- [ ] **3.1 — Add survey to DESCRIPTION Suggests**
+  - `Suggests: ..., survey (>= 4.0)`
+
+- [ ] **3.2 — Implement `.weights_raking()` helper**
+  - Uses `survey::svydesign()` + `survey::rake()`
+  - Accepts `population_margins` as a list with `$sample` and `$population` components
+  - Returns contract-compliant list with `estimand = "POP"`
+
+- [ ] **3.3 — Implement `.weights_poststrat()` helper**
+  - Uses `survey::postStratify()` or manual strata weighting
+  - Returns contract-compliant list with `estimand = "POP"`
+
+- [ ] **3.4 — Add `population_margins` argument to `fssm()`**
+  - Validate: required when `method %in% c("raking", "poststrat")`, ignored otherwise
+  - Clear error message if missing
+
+- [ ] **3.5 — Update `print.fssm()` for survey methods**
+  - Display: `Estimand: POP (raked to: Role, Discipline)` — list the margin variables
+
+- [ ] **3.6 — Document that raking targets population description, not causal inference**
+  - In roxygen2 docs, in vignette, and in `print.fssm()` note
+  - The four claims under raking are population averages, not ATEs
+
+- [ ] **3.7 — Support `base_weights` argument**
+  - For combining raking (population weights) with causal adjustment (ebal/ipw)
+  - WeightIt supports `s.weights` for this — pass through
+  - This enables: rake first for population representativeness, then ebal for confounding
+
+- [ ] **3.8 — Tests for Phase 3**
+  - `test-weights-survey.R`:
+    - Raking with known margins produces expected weighted proportions
+    - Post-stratification with known strata produces expected weights
+    - `population_margins = NULL` with `method = "raking"` → informative error
+    - Combined raking + ebal via `base_weights` produces weights that satisfy
+      both margin constraints and covariate balance
+  - Integration test with `fssm()` for both raking and poststrat
+
+- [ ] **3.9 — `devtools::check()` passes clean**
+- [ ] **3.10 — Commit and tag: `CE-phase-3-complete`**
+
+### Acceptance Criteria
+
+- Raking and post-stratification work end-to-end
+- Documentation clearly distinguishes POP estimand from ATE/ATT/ATO
+- `base_weights` enables combined survey + causal adjustment
+- All prior tests still pass
+
+---
+
+## Phase 4 — AIPW (Doubly Robust)
+
+**Goal:** Add doubly robust estimation as an alternative path. This is the publishable
+methodological contribution beyond what other PLS-SEM/NCA packages offer.
+
+**Budget 2× the time of any other phase.** This is the largest and most complex phase.
+
+### Tasks
+
+- [ ] **4.1 — Create `R/fssm_aipw.R`**
+  - `fit_outcome_models(mu_Y, T_i, data, confounders)`:
+    - Fit `m_0(Z) = E[mu_Y | T=0, Z]` and `m_1(Z) = E[mu_Y | T=1, Z]`
+    - Default: weighted GLM (binomial or beta-regression) of mu_Y on confounders
+    - Allow user override via `outcome_model` argument (pre-fit model or formula)
+  - `calculate_aipw_claims(membership, X_star, mu_Y, T_i, propensity, outcome_models)`:
+    - Returns same shape as `calculate_all_claims()`
+    - Implements AIPW estimator for δ (probabilistic sufficiency):
+      ```
+      δ_AIPW = (1/n) Σ { m1(Z) - m0(Z) + T(μY - m1(Z))/e(Z) - (1-T)(μY - m0(Z))/(1-e(Z)) }
+      ```
+    - Implements analogous augmented estimators for α and β:
+      - α numerator: outcome is μ_S · μ_Y
+      - β: outcome is (1 - μ_S) · μ_Y
+    - Computes influence-function-based standard errors
+
+- [ ] **4.2 — Add `outcome_model` argument to `fssm()`**
+  - Can be: NULL (auto-fit default GLM), formula, pre-fit model, or named list per predictor
+  - Validate and dispatch in the predictor loop
+
+- [ ] **4.3 — Wire AIPW into predictor loop**
+  - If `method == "aipw"`, call `calculate_aipw_claims()` instead of `calculate_all_claims()`
+  - Store outcome model diagnostics in fssm result
+
+- [ ] **4.4 — AIPW-specific diagnostics**
+  - Outcome model R² or deviance for both m_0 and m_1
+  - Influence-function SE for each claim
+  - Cross-validation score if SuperLearner is used
+  - Add to `check_fssm()` output
+
+- [ ] **4.5 — Tests for Phase 4**
+  - `test-aipw-claims.R`:
+    - `calculate_aipw_claims()` returns same-shape list as `calculate_all_claims()`
+    - All claims in [0, 1]
+    - With correctly specified models, AIPW claims ≈ IPW claims (consistency check)
+    - With misspecified propensity but correct outcome model, AIPW still reasonable
+    - With misspecified outcome but correct propensity, AIPW still reasonable
+  - `test-aipw-integration.R`:
+    - `fssm(..., method = "aipw")` runs end-to-end on A1 data
+    - `print.fssm()` displays `Estimand: ATE (doubly robust)`
+    - `check_fssm()` displays outcome model diagnostics
+
+- [ ] **4.6 — Documentation**
+  - Roxygen2 for all new functions
+  - Vignette section explaining AIPW in FSSM context
+  - Document that AIPW changes the estimation path, not just weights
+
+- [ ] **4.7 — `devtools::check()` passes clean**
+- [ ] **4.8 — Commit and tag: `CE-phase-4-complete`**
+
+### Acceptance Criteria
+
+- AIPW produces doubly robust claims through `fssm()`
+- Standard errors available via influence functions
+- Default outcome model (GLM) works without user intervention
+- User can supply custom outcome models
+- All prior tests still pass
+
+---
+
+## Phase 5 — Dashboard Fixes
+
+**Goal:** Fix the four-panel dashboard for publication readiness and Route B portability.
+
+### Tasks
+
+- [ ] **5.1 — Fix IPMA bubble panel (top-left)**
+  - Change bubble size from Performance (redundant with y-axis) to `NCA_d`
+  - Update size legend accordingly
+  - Keep necessity color encoding (blue/not) but document it works for datasets
+    where some predictors aren't necessary
+
+- [ ] **5.2 — Fix dose-response panel (bottom-left)**
+  - Evaluate faceting vs bold-on-hover vs sequential highlighting
+  - If non-monotonicity detected (e.g., curve bends down), add annotation
+  - Reduce visual crowding for 5+ overlapping curves
+
+- [ ] **5.3 — Fix NCA bottleneck panel (bottom-right)**
+  - Move "Target = 85" label to avoid collision with y-axis tick
+  - Shorten to "T = 85" if space is tight
+
+- [ ] **5.4 — Collapse duplicate legends**
+  - Use `patchwork::plot_layout(guides = "collect")` or equivalent
+  - Single shared "Construct" legend at bottom
+
+- [ ] **5.5 — Route B portability**
+  - Detect analytical route (PLS-SEM vs raw data)
+  - If Route B (no Importance): swap IPMA panel for NCA_d vs Performance scatter
+  - If Route A: show IPMA panel as current (with NCA_d bubble size fix)
+  - Graceful layout rebalancing when a panel is swapped
+
+- [ ] **5.6 — Add estimand to dashboard title/subtitle**
+  - Display: "FSSM Dashboard — Estimand: ATO (overlap subpopulation)" or similar
+
+- [ ] **5.7 — Add new weighting method display**
+  - Show method and key diagnostics (ESS, max |SMD|) in a text annotation
+    or subtitle on the dashboard
+
+- [ ] **5.8 — Tests for Phase 5**
+  - `test-dashboard.R`:
+    - Dashboard renders without error for Route A (PLS-SEM) data
+    - Dashboard renders without error for Route B (raw data) data
+    - Dashboard renders for each weighting method
+    - No duplicate legends in output
+    - IPMA panel absent for Route B, replaced by alternative
+
+- [ ] **5.9 — `devtools::check()` passes clean**
+- [ ] **5.10 — Commit and tag: `CE-phase-5-complete`**
+
+### Acceptance Criteria
+
+- Dashboard is publication-ready for A1 example
+- Route B users get a working dashboard (no Importance-related errors)
+- Single shared legend
+- Estimand and method displayed on dashboard
+
+---
+
+## Deferred (Not in CE Branch)
+
+These are explicitly out of scope for the CE branch. Track for future work:
+
+- [ ] **Kernel Mean Matching (KMM)** — defer unless reviewer requests it
+- [ ] **Per-construct confounders** — `confounders` as named list (different confounders
+  per predictor). Real use case, but adds API surface. Phase 6 candidate.
+- [ ] **`fssm_compare()` wrapper** — run multiple methods side-by-side and return
+  tidy comparison. Syntactic sugar, not core machinery.
+- [ ] **SuperLearner ensemble for AIPW outcome models** — add as optional enhancement
+  after Phase 4 core works with GLM default.
+- [ ] **Treatment binarization at custom cutoff** — someone might want a different
+  cutoff for propensity than T_X. Hold the line: binarize at T_X. Otherwise
+  estimand becomes ambiguous.
+
+---
+
+## Progress Log
+
+_Updated by agent after each session._
+
+| Date | Phase | Tasks Completed | Notes |
+|------|-------|-----------------|-------|
+| | | | |

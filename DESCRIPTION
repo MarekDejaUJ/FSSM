@@ -31,12 +31,15 @@ Imports:
 Suggests:
     seminr (>= 2.3.0),
     testthat (>= 3.0.0),
+    withr,
+    mgcv,
+    patchwork,
     knitr,
     rmarkdown
-VignetteBuilder: knitr
 URL: https://github.com/marekdeja/fssm,
      https://osf.io/b8maq/
 BugReports: https://github.com/marekdeja/fssm/issues
 Keywords: PLS-SEM, NCA, causal inference, fuzzy logic, information behaviour,
     necessity condition, sufficiency, propensity scores
 Config/roxygen2/version: 8.0.0
+RoxygenNote: 7.3.3

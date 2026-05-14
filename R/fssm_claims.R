@@ -39,17 +39,17 @@
 #' **Sufficiency Membership (mu_S):**
 #' \deqn{\mu_S(x) = \frac{x - T_X}{100 - T_X}}
 #' Measures how much X exceeds the bottleneck threshold T_X.
-#' Range: [0,1] where 0 = at/below threshold, 1 = at maximum.
+#' Range: \[0,1\] where 0 = at/below threshold, 1 = at maximum.
 #'
 #' **Necessity Membership (mu_N):**
 #' \deqn{\mu_N(x,y) = \frac{x}{b(y)} = \frac{x}{(T_X/T_Y) \cdot y}}
 #' Measures how well X meets the case-specific bottleneck for its own Y value.
-#' Range: [0,1] where 0 = far below ceiling, 1 = at/above ceiling.
+#' Range: \[0,1\] where 0 = far below ceiling, 1 = at/above ceiling.
 #'
 #' **Outcome Membership (mu_Y):**
 #' \deqn{\mu_Y(y) = \min(1, y/T_Y)}
 #' Measures achievement toward target outcome level.
-#' Range: [0,1] where 0 = no achievement, 1 = target reached/exceeded.
+#' Range: \[0,1\] where 0 = no achievement, 1 = target reached/exceeded.
 #'
 #' @export
 calculate_membership <- function(X_star, Y_star, T_X, T_Y) {
@@ -419,9 +419,9 @@ calculate_fuzzy_claims <- function(membership, weights) {
 #' Fallback to weighted linear regression if GAM fails.
 #'
 #' Key outputs:
-#' - E[mu_Y | mu_S = 0]: Expected outcome for fully insufficient cases
-#' - E[mu_Y | mu_S = 1]: Expected outcome for fully sufficient cases
-#' - Uplift = E[1] - E[0]: Causal effect of moving from insufficient to sufficient
+#' - `E[mu_Y | mu_S = 0]`: Expected outcome for fully insufficient cases
+#' - `E[mu_Y | mu_S = 1]`: Expected outcome for fully sufficient cases
+#' - `Uplift = E[1] - E[0]`: Causal effect of moving from insufficient to sufficient
 #'
 #' @param mu_S Numeric vector. Sufficiency membership values (0-1).
 #' @param mu_Y Numeric vector. Outcome membership values (0-1).

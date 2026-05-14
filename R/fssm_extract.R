@@ -405,6 +405,11 @@ fssm_extract <- function(input,
 
 
 #' Print method for fssm_object
+#'
+#' @param x An `fssm_object` produced by [fssm_extract()].
+#' @param ... Additional arguments (ignored).
+#'
+#' @return Invisibly returns `x`.
 #' @export
 print.fssm_object <- function(x, ...) {
 

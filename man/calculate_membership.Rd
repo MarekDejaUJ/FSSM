@@ -36,16 +36,16 @@ and outcome achievement based on latent scores and NCA bottleneck thresholds.
 \strong{Sufficiency Membership (mu_S):}
 \deqn{\mu_S(x) = \frac{x - T_X}{100 - T_X}}
 Measures how much X exceeds the bottleneck threshold T_X.
-Range: \link{0,1} where 0 = at/below threshold, 1 = at maximum.
+Range: [0,1] where 0 = at/below threshold, 1 = at maximum.
 
 \strong{Necessity Membership (mu_N):}
 \deqn{\mu_N(x,y) = \frac{x}{b(y)} = \frac{x}{(T_X/T_Y) \cdot y}}
 Measures how well X meets the case-specific bottleneck for its own Y value.
-Range: \link{0,1} where 0 = far below ceiling, 1 = at/above ceiling.
+Range: [0,1] where 0 = far below ceiling, 1 = at/above ceiling.
 
 \strong{Outcome Membership (mu_Y):}
 \deqn{\mu_Y(y) = \min(1, y/T_Y)}
 Measures achievement toward target outcome level.
-Range: \link{0,1} where 0 = no achievement, 1 = target reached/exceeded.
+Range: [0,1] where 0 = no achievement, 1 = target reached/exceeded.
 }
 }

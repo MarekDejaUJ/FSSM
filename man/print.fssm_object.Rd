@@ -6,6 +6,14 @@
 \usage{
 \method{print}{fssm_object}(x, ...)
 }
+\arguments{
+\item{x}{An \code{fssm_object} produced by \code{\link[=fssm_extract]{fssm_extract()}}.}
+
+\item{...}{Additional arguments (ignored).}
+}
+\value{
+Invisibly returns \code{x}.
+}
 \description{
 Print method for fssm_object
 }

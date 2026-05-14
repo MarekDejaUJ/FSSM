@@ -36,9 +36,9 @@ Fallback to weighted linear regression if GAM fails.
 
 Key outputs:
 \itemize{
-\item E\link{mu_Y | mu_S = 0}: Expected outcome for fully insufficient cases
-\item E\link{mu_Y | mu_S = 1}: Expected outcome for fully sufficient cases
-\item Uplift = E\link{1} - E\link{0}: Causal effect of moving from insufficient to sufficient
+\item \verb{E[mu_Y | mu_S = 0]}: Expected outcome for fully insufficient cases
+\item \verb{E[mu_Y | mu_S = 1]}: Expected outcome for fully sufficient cases
+\item \code{Uplift = E[1] - E[0]}: Causal effect of moving from insufficient to sufficient
 }
 }
 \keyword{internal}

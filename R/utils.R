@@ -204,19 +204,6 @@ get_rescaled_lv_scores <- function(model, data, scales) {
 # ------------------------------------------------------------------------------
 # ENTROPY WEIGHTING (for raw data route)
 # ------------------------------------------------------------------------------
-
-#' Calculate Entropy-Weighted Composite Score
-#'
-#' @description Computes Shannon entropy weights for indicators and returns
-#' a weighted composite score rescaled to 0-100.
-#'
-#' @param df Data frame with indicator columns.
-#'
-#' @return Numeric vector of entropy-weighted scores (0-100).
-#'
-#' @details
-#' The entropy weighting procedure:
-#' 1. Normalize each column to sum to 1 (proportion matrix P_ij)
 # NOTE: .calculate_entropy_score is defined in fssm_extract.R
 # (removed duplicate from here to avoid conflicts)
 
