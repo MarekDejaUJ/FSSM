@@ -15,7 +15,14 @@
 #' @param target_level Numeric. The desired level of the target construct (0-100 scale). Default is 85.
 #' @param confounders Character vector. Names of confounding variables for GPS weighting.
 #' @param nca_rep Integer. Number of permutations for NCA. Default 10000.
-#' @param weighting Character. Either "gps" (default) or "binary" for IPW method.
+#' @param method Character. The causal-weighting method to use. One of `"gps"`
+#'   (default), `"binary"` (or its alias `"ipw"`), or `"none"`. Phase 2 of the
+#'   CE branch will unlock additional balance-based methods. This argument
+#'   supersedes the older `weighting` argument; passing both produces an error.
+#' @param weighting `r lifecycle::badge("deprecated")` Character. Either
+#'   `"gps"` (default) or `"binary"`. Retained for backward compatibility; new
+#'   code should pass `method` instead. When supplied, `weighting` is mapped to
+#'   the corresponding `method` value and a `.Deprecated()` warning is emitted.
 #' @param alpha_threshold Numeric. Threshold for typical sufficiency. Default 0.85.
 #' @param epsilon_threshold Numeric. Threshold for typical necessity exception rate. Default 0.05.
 #' @param delta_threshold Numeric. Threshold for probabilistic sufficiency uplift. Default 0.15.
@@ -23,6 +30,8 @@
 #' @param pls_model Optional. The base (non-bootstrapped) seminr model for full diagnostics.
 #'
 #' @return An object of class `fssm` containing results, claims, weights, and diagnostics.
+#'   The returned list includes an `estimand` element describing the causal
+#'   target ("ATE", "ATT", "ATO", "POP", or `NA`).
 #'
 #' @importFrom NCA nca_analysis
 #' @importFrom stats pnorm sd lm glm binomial dnorm predict residuals coef quantile
@@ -34,14 +43,43 @@ fssm <- function(input,
                  target_level = 85,
                  confounders = NULL,
                  nca_rep = 10000,
-                 weighting = c("gps", "binary"),
+                 method = c("gps", "binary", "ipw", "none"),
+                 weighting = NULL,
                  alpha_threshold = 0.85,
                  epsilon_threshold = 0.05,
                  delta_threshold = 0.15,
                  beta_threshold = 0.20,
                  pls_model = NULL) {
 
-  weighting <- match.arg(weighting)
+  # ----------------------------------------------------------------------------
+  # Resolve method / legacy `weighting` argument
+  # ----------------------------------------------------------------------------
+  # Decision logic:
+  #   - If user supplied `weighting` -> map to method, emit deprecation warning,
+  #     and refuse if `method` was also explicitly supplied.
+  #   - Otherwise -> use `method` (which defaults to "gps" for backward compat).
+  user_supplied_method <- !missing(method)
+
+  if (!is.null(weighting)) {
+    weighting <- match.arg(weighting, choices = c("gps", "binary"))
+    if (user_supplied_method) {
+      stop(
+        "fssm(): supply either `method` or the deprecated `weighting`, not both.",
+        call. = FALSE
+      )
+    }
+    .Deprecated(
+      new = "method",
+      old = "weighting",
+      msg = paste0(
+        "Argument `weighting` is deprecated; use `method = \"", weighting,
+        "\"` instead. The legacy argument will be removed in a future release."
+      )
+    )
+    method <- weighting
+  } else {
+    method <- match.arg(method)
+  }
 
   # ========================================
   # STEP 0: Data Preparation (Unified Route)
@@ -437,6 +475,13 @@ fssm <- function(input,
   membership_list <- list()
   weights_list <- list()
   weight_diagnostics <- list()
+  weight_estimands <- character(0)
+
+  # Data frame passed to compute_fssm_weights(): supply confounder columns plus
+  # the raw_data row count so the dispatcher can validate alignment. We always
+  # pass the full raw_data even when confounders is empty so the contract is
+  # uniform.
+  weight_data <- if (is.data.frame(raw_data)) raw_data else as.data.frame(raw_data)
 
   for (pred in predictors) {
     # Get bottleneck threshold (T_X)
@@ -456,20 +501,25 @@ fssm <- function(input,
     )
     membership_list[[pred]] <- membership
 
-    # Calculate weights (GPS or Binary)
-    if (length(confounders) > 0 && ncol(confounder_df) > 0) {
-      if (weighting == "gps") {
-        wt_result <- calculate_gps_weights(membership$mu_S, confounder_df)
-      } else {
-        wt_result <- calculate_binary_weights(lv_df[[pred]], T_X, confounder_df)
-      }
-      weights_list[[pred]] <- wt_result$weights
-      weight_diagnostics[[pred]] <- wt_result$diagnostics
-    } else {
-      # Uniform weights if no confounders
-      weights_list[[pred]] <- rep(1 / n, n)
-      weight_diagnostics[[pred]] <- list(note = "No confounders, uniform weights")
-    }
+    # ------------------------------------------------------------------------
+    # Dispatch to the unified weight provider.
+    # When no confounders are supplied (or method = "none") the dispatcher
+    # returns uniform weights with estimand = NA.
+    # ------------------------------------------------------------------------
+    use_method <- if (length(confounders) == 0L) "none" else method
+
+    wt_result <- compute_fssm_weights(
+      X_star      = lv_df[[pred]],
+      mu_S        = membership$mu_S,
+      T_X         = T_X,
+      data        = weight_data,
+      confounders = if (length(confounders) > 0L) confounders else NULL,
+      method      = use_method
+    )
+
+    weights_list[[pred]] <- wt_result$weights
+    weight_diagnostics[[pred]] <- wt_result$diagnostics
+    weight_estimands <- c(weight_estimands, wt_result$estimand)
 
     # Calculate all four causal claims
     claims_list[[pred]] <- calculate_all_claims(
@@ -481,6 +531,15 @@ fssm <- function(input,
       weights = weights_list[[pred]]
     )
   }
+
+  # ----------------------------------------------------------------------------
+  # Aggregate estimand for the run.
+  # Phase 1 keeps the method (and therefore the estimand) constant across
+  # predictors, so we pick the first non-NA value. If all predictors fell back
+  # to uniform we record NA.
+  # ----------------------------------------------------------------------------
+  unique_est <- unique(stats::na.omit(weight_estimands))
+  run_estimand <- if (length(unique_est) == 0L) NA_character_ else unique_est[1]
 
   # ========================================
   # STEP 7: Compile Results Table
@@ -516,7 +575,9 @@ fssm <- function(input,
     membership = membership_list,
     weights = weights_list,
     weight_diagnostics = weight_diagnostics,
-    weighting_method = weighting,
+    weighting_method = method,        # legacy slot; now mirrors `method`
+    method = method,                  # new canonical slot (CE branch)
+    estimand = run_estimand,          # new field: "ATE", "ATT", "ATO", "POP", NA
     thresholds = list(
       alpha = alpha_threshold,
       epsilon = epsilon_threshold,

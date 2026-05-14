@@ -7,7 +7,13 @@
       "Bash(Rscript -e \"pkgs <- c\\('NCA','seminr','testthat','mgcv','WeightIt','cobalt','withr'\\); ip <- installed.packages\\(\\)[,'Package']; cat\\(paste\\(pkgs, pkgs %in% ip, sep=': '\\), sep='\\\\n'\\)\")",
       "Bash(Rscript -e \"install.packages\\('NCA', repos='https://cran.r-project.org'\\)\")",
       "Bash(Rscript -e \"load\\('data/tam_data.rda'\\); cat\\('tam_data:\\\\n'\\); str\\(tam_data\\); cat\\('\\\\n\\\\n'\\); load\\('data/fssm_sim_data.rda'\\); cat\\('fssm_sim_data:\\\\n'\\); str\\(fssm_sim_data\\)\")",
-      "Bash(Rscript -e \"devtools::document\\(\\)\")"
+      "Bash(Rscript -e \"devtools::document\\(\\)\")",
+      "Bash(Rscript -e \"devtools::load_all\\(\\); cat\\('OK\\\\n'\\)\")",
+      "Bash(Rscript -e ' *)",
+      "Bash(Rscript tests/smoke_dispatch.R)",
+      "Bash(Rscript tests/smoke_fssm.R)",
+      "Bash(Rscript -e \"devtools::test\\(\\)\")",
+      "Bash(git add *)"
     ]
   }
 }

@@ -12,7 +12,8 @@ fssm(
   target_level = 85,
   confounders = NULL,
   nca_rep = 10000,
-  weighting = c("gps", "binary"),
+  method = c("gps", "binary", "ipw", "none"),
+  weighting = NULL,
   alpha_threshold = 0.85,
   epsilon_threshold = 0.05,
   delta_threshold = 0.15,
@@ -35,7 +36,15 @@ fssm(
 
 \item{nca_rep}{Integer. Number of permutations for NCA. Default 10000.}
 
-\item{weighting}{Character. Either "gps" (default) or "binary" for IPW method.}
+\item{method}{Character. The causal-weighting method to use. One of \code{"gps"}
+(default), \code{"binary"} (or its alias \code{"ipw"}), or \code{"none"}. Phase 2 of the
+CE branch will unlock additional balance-based methods. This argument
+supersedes the older \code{weighting} argument; passing both produces an error.}
+
+\item{weighting}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} Character. Either
+\code{"gps"} (default) or \code{"binary"}. Retained for backward compatibility; new
+code should pass \code{method} instead. When supplied, \code{weighting} is mapped to
+the corresponding \code{method} value and a \code{.Deprecated()} warning is emitted.}
 
 \item{alpha_threshold}{Numeric. Threshold for typical sufficiency. Default 0.85.}
 
@@ -49,6 +58,8 @@ fssm(
 }
 \value{
 An object of class \code{fssm} containing results, claims, weights, and diagnostics.
+The returned list includes an \code{estimand} element describing the causal
+target ("ATE", "ATT", "ATO", "POP", or \code{NA}).
 }
 \description{
 The main function to perform FSSM analysis. It accepts either a raw dataset (via fssm_extract)

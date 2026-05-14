@@ -5,10 +5,237 @@
 # Weights are applied AFTER the cIPMA baseline (importance, performance, NCA)
 # and only affect the fuzzy/crisp causal claims calculations.
 #
-# Two methods available:
-# 1. GPS (Generalized Propensity Score) - for continuous treatment (fuzzy membership)
-# 2. Binary IPW (Inverse Probability Weighting) - for dichotomized treatment
+# The unified entry point is compute_fssm_weights() (Phase 1 of the CE branch),
+# which dispatches by `method`. Legacy entry points calculate_gps_weights() and
+# calculate_binary_weights() are retained for backward compatibility and are
+# called by the dispatcher under the hood.
+#
+# Methods available in Phase 1:
+#   "none"   -> uniform weights (unweighted/associational analysis)
+#   "gps"    -> Generalized Propensity Score (continuous treatment)
+#   "binary" -> Binary IPW (existing implementation)
+#   "ipw"    -> alias for "binary" (same machinery in Phase 1)
+#
+# Methods reserved for later phases (will be stopped with informative error):
+#   "sipw", "overlap", "matching", "ebal", "cbps"   -- Phase 2
+#   "raking", "poststrat"                           -- Phase 3
+#   "aipw"                                          -- Phase 4
 # ==============================================================================
+
+
+#' Compute case weights for FSSM causal adjustment
+#'
+#' Unified entry point that dispatches to the appropriate weighting method based
+#' on `method`. Returns a single, well-defined list shape (the FSSM
+#' weight-provider contract) regardless of which method was used. This is the
+#' new public-facing API introduced in the CE branch; legacy callers should
+#' migrate from passing `weighting = "gps"` / `"binary"` to [fssm()].
+#'
+#' @param X_star Numeric vector of latent scores for the focal construct
+#'   (0-100 scale, the same scale used by `lv_df`).
+#' @param mu_S Numeric vector of fuzzy sufficiency membership values for the
+#'   focal construct (0-1). Required for `method = "gps"`.
+#' @param T_X Numeric. Bottleneck threshold for the focal construct (the value
+#'   at which the binary treatment indicator turns on). Required for binary
+#'   methods (`"binary"`, `"ipw"`, and all Phase 2+ methods).
+#' @param data Data frame holding the confounder variables.
+#' @param confounders Character vector of confounder column names in `data`.
+#'   If `NULL` or empty, uniform weights are returned regardless of `method`.
+#' @param method Character. One of `"none"`, `"gps"`, `"binary"`, `"ipw"` (Phase
+#'   1). Phase 2 will unlock `"sipw"`, `"overlap"`, `"matching"`, `"ebal"`,
+#'   `"cbps"`; Phase 3 will add `"raking"`, `"poststrat"`; Phase 4 will add
+#'   `"aipw"`.
+#' @param estimand Optional character. Currently only consulted by `ebal`
+#'   (Phase 2+). Ignored otherwise.
+#' @param trim Numeric vector of length 2 (lower, upper quantiles) used to
+#'   winsorise the raw weights. Default `c(0.01, 0.99)`.
+#' @param stabilize Logical. Reserved for Phase 2 (`"sipw"`). Ignored in Phase 1.
+#' @param outcome_model Reserved for Phase 4 (`"aipw"`). Ignored in Phase 1.
+#' @param population_margins Reserved for Phase 3 (`"raking"`, `"poststrat"`).
+#'   Ignored in Phase 1.
+#'
+#' @return A list with the following components (the FSSM weight-provider
+#'   contract):
+#' \describe{
+#'   \item{weights}{Numeric vector of length `nrow(data)` summing to 1.}
+#'   \item{method}{Character. The method actually used (may differ from the
+#'     requested method if a model failed and uniform weights were returned
+#'     as a fall-back, in which case `method = "none"`).}
+#'   \item{estimand}{Character. The estimand implied by the method, one of
+#'     `"ATE"`, `"ATT"`, `"ATO"`, `"POP"`, or `NA`.}
+#'   \item{propensity}{Numeric vector or `NULL`. Per-case propensity scores
+#'     when the method estimates them (binary methods); `NULL` for `"gps"`,
+#'     `"none"`.}
+#'   \item{diagnostics}{List with `ess`, `ess_ratio`, `weight_cv`,
+#'     `max_to_mean`, plus method-specific diagnostics (e.g. propensity model
+#'     R-squared for GPS, AUC for binary).}
+#'   \item{call}{The matched call to `compute_fssm_weights()`.}
+#' }
+#'
+#' @details
+#' Edge cases handled:
+#' \itemize{
+#'   \item `confounders = NULL` or `length(confounders) == 0` -> uniform.
+#'   \item Confounders not present in `data` -> error.
+#'   \item Underlying model fails (e.g. singular design, all-treated) -> the
+#'     legacy helpers emit a `warning()` and return uniform weights.
+#' }
+#'
+#' @examples
+#' \dontrun{
+#' n <- 100
+#' set.seed(1)
+#' dat <- data.frame(
+#'   Z1 = rnorm(n),
+#'   Z2 = sample(0:1, n, replace = TRUE)
+#' )
+#' X  <- 50 + 20 * dat$Z1 + 10 * dat$Z2 + rnorm(n, sd = 5)
+#'
+#' w <- compute_fssm_weights(
+#'   X_star      = X,
+#'   mu_S        = pmax(0, pmin(1, (X - 50) / 50)),
+#'   T_X         = 50,
+#'   data        = dat,
+#'   confounders = c("Z1", "Z2"),
+#'   method      = "gps"
+#' )
+#' w$estimand              # "ATE"
+#' w$diagnostics$ess_ratio # Effective sample size as a fraction of n
+#' }
+#'
+#' @export
+compute_fssm_weights <- function(X_star,
+                                 mu_S = NULL,
+                                 T_X = NULL,
+                                 data,
+                                 confounders = NULL,
+                                 method = c("none", "gps", "binary", "ipw",
+                                            "sipw", "overlap", "matching",
+                                            "ebal", "cbps", "aipw",
+                                            "raking", "poststrat"),
+                                 estimand = NULL,
+                                 trim = c(0.01, 0.99),
+                                 stabilize = FALSE,
+                                 outcome_model = NULL,
+                                 population_margins = NULL) {
+
+  cl <- match.call()
+  method <- match.arg(method)
+
+  n <- length(X_star)
+  if (n == 0L) {
+    stop("compute_fssm_weights(): `X_star` has length zero.", call. = FALSE)
+  }
+  if (!is.data.frame(data)) {
+    stop("compute_fssm_weights(): `data` must be a data frame.", call. = FALSE)
+  }
+  if (nrow(data) != n) {
+    stop("compute_fssm_weights(): nrow(data) != length(X_star).", call. = FALSE)
+  }
+
+  # ----------------------------------------------------------------------------
+  # NULL / empty confounders -> uniform short-circuit
+  # ----------------------------------------------------------------------------
+  if (is.null(confounders) || length(confounders) == 0L) {
+    res <- .weights_uniform(n,
+      note = "No confounders supplied; uniform weights returned.")
+    res$call <- cl
+    return(res)
+  }
+
+  missing_cols <- setdiff(confounders, names(data))
+  if (length(missing_cols) > 0L) {
+    stop(
+      "compute_fssm_weights(): confounders not found in `data`: ",
+      paste(missing_cols, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  confounder_df <- data[, confounders, drop = FALSE]
+
+  # ----------------------------------------------------------------------------
+  # Phase 1 dispatch
+  # ----------------------------------------------------------------------------
+  res <- switch(method,
+    "none" = .weights_uniform(n,
+      note = "method = 'none'; uniform weights returned."),
+
+    "gps" = {
+      if (is.null(mu_S)) {
+        stop("compute_fssm_weights(): method = 'gps' requires `mu_S`.",
+             call. = FALSE)
+      }
+      .weights_gps(
+        mu_S            = mu_S,
+        confounder_df   = confounder_df,
+        trim_quantiles  = trim
+      )
+    },
+
+    "binary" = .phase1_require_T_X(T_X, "binary", function() {
+      .weights_binary_ipw(
+        X_star          = X_star,
+        T_X             = T_X,
+        confounder_df   = confounder_df,
+        trim_quantiles  = trim,
+        method_label    = "binary"
+      )
+    }),
+
+    "ipw" = .phase1_require_T_X(T_X, "ipw", function() {
+      .weights_binary_ipw(
+        X_star          = X_star,
+        T_X             = T_X,
+        confounder_df   = confounder_df,
+        trim_quantiles  = trim,
+        method_label    = "ipw"
+      )
+    }),
+
+    # ------------------------------------------------------------------------
+    # Phase 2+: not yet implemented
+    # ------------------------------------------------------------------------
+    "sipw"     = ,
+    "overlap"  = ,
+    "matching" = ,
+    "ebal"     = ,
+    "cbps"     = stop(
+      "Method '", method, "' is reserved for Phase 2 of the CE branch ",
+      "and is not yet available. Use method = 'gps', 'binary', or 'none'.",
+      call. = FALSE
+    ),
+    "raking"   = ,
+    "poststrat" = stop(
+      "Method '", method, "' is reserved for Phase 3 of the CE branch ",
+      "and is not yet available.",
+      call. = FALSE
+    ),
+    "aipw" = stop(
+      "Method 'aipw' is reserved for Phase 4 of the CE branch and is ",
+      "not yet available.",
+      call. = FALSE
+    )
+  )
+
+  res$call <- cl
+  res
+}
+
+
+#' Internal: require T_X for binary methods
+#' @keywords internal
+#' @noRd
+.phase1_require_T_X <- function(T_X, method, fn) {
+  if (is.null(T_X) || !is.finite(T_X)) {
+    stop(
+      "compute_fssm_weights(): method = '", method,
+      "' requires a finite `T_X` (the bottleneck threshold).",
+      call. = FALSE
+    )
+  }
+  fn()
+}
 
 
 #' Calculate GPS Weights for Continuous Treatment

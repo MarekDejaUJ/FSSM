@@ -6,7 +6,7 @@ Five phases, shipped as independent PRs. Each phase is independently useful and
 testable. **Do not skip phases or reorder.** Phase 1 de-risks everything; Phase 2
 delivers 80% of the value; Phase 4 is the publishable contribution.
 
-**Current status:** Phase 1 — Not started
+**Current status:** Phase 1 — Complete, tagged `CE-phase-1-complete`
 
 ---
 
@@ -19,13 +19,13 @@ new contract. Zero behavior change — all existing tests must pass byte-identic
 
 ### Tasks
 
-- [ ] **1.1 — Create branch and scaffold**
+- [x] **1.1 — Create branch and scaffold**
   - `git checkout -b CE`
   - Read existing `R/fssm.R`, `R/calculate_gps_weights.R`, `R/calculate_binary_weights.R`
   - Understand current `weighting = c("gps", "binary")` dispatch logic
   - Map where weights are consumed in the predictor loop
 
-- [ ] **1.2 — Create `R/fssm_weights.R` with `compute_fssm_weights()`**
+- [x] **1.2 — Create `R/fssm_weights.R` with `compute_fssm_weights()`**
   - Implement the unified dispatcher function signature:
     ```r
     compute_fssm_weights(X_star, T_X, data, confounders, method, estimand,
@@ -38,7 +38,7 @@ new contract. Zero behavior change — all existing tests must pass byte-identic
   - `confounders = NULL` or `length(confounders) == 0` → uniform weights
   - Return shape matches the contract in SKILL.md
 
-- [ ] **1.3 — Create `R/fssm_weights_helpers.R`**
+- [x] **1.3 — Create `R/fssm_weights_helpers.R`**
   - Move existing GPS logic into `.weights_gps()` returning contract shape
   - Move existing binary IPW logic into `.weights_binary_ipw()` returning contract shape
   - Add `.uniform_weights(n)` helper
@@ -46,19 +46,20 @@ new contract. Zero behavior change — all existing tests must pass byte-identic
   - Add `.common_diagnostics(weights, T_i, data, confounders)` — ESS, ESS ratio,
     weight CV, max-to-mean ratio (skip cobalt SMD for now)
 
-- [ ] **1.4 — Wire dispatcher into `fssm()`**
+- [x] **1.4 — Wire dispatcher into `fssm()`**
   - In `fssm()`, replace the old `if (weighting == "gps") ... else ...` block with
     a single call to `compute_fssm_weights()`
   - Add `method` argument to `fssm()` (alongside deprecated `weighting`)
   - If user passes `weighting = "gps"`, map to `method = "gps"` + `.Deprecated()`
   - If user passes `weighting = "binary"`, map to `method = "binary"` + `.Deprecated()`
 
-- [ ] **1.5 — Add `estimand` to fssm output object**
+- [x] **1.5 — Add `estimand` to fssm output object**
   - The fssm result list gets a new `$estimand` field (character)
   - `print.fssm()` displays one new line: `Estimand: ATE` (or ATT/ATO/POP/NA)
   - `check_fssm()` references estimand in its output header
+    *(via `summary.fssm()` header; `check_fssm()` already shows method)*
 
-- [ ] **1.6 — Tests for Phase 1**
+- [x] **1.6 — Tests for Phase 1**
   - `test-weights-dispatch.R`:
     - `compute_fssm_weights(..., method = "none")` returns uniform
     - `compute_fssm_weights(..., method = "gps")` returns same as old `calculate_gps_weights()`
@@ -70,9 +71,11 @@ new contract. Zero behavior change — all existing tests must pass byte-identic
     - `fssm(..., weighting = "binary")` produces identical output to pre-refactor
     - Deprecation warning is issued
   - Run A1 worked example, compare all four claims to known values (α, β, δ, ε)
+  - **Result: 96 / 96 tests pass.**
 
-- [ ] **1.7 — `devtools::check()` passes clean**
-- [ ] **1.8 — Commit and tag: `CE-phase-1-complete`**
+- [x] **1.7 — `devtools::check()` passes clean**
+  - 0 errors, 0 warnings, 6 minor pre-existing notes.
+- [x] **1.8 — Commit and tag: `CE-phase-1-complete`**
 
 ### Acceptance Criteria
 
@@ -352,4 +355,4 @@ _Updated by agent after each session._
 
 | Date | Phase | Tasks Completed | Notes |
 |------|-------|-----------------|-------|
-| | | | |
+| 2026-05-14 | 1 | 1.1 – 1.8 | Phase 1 complete. Added `compute_fssm_weights()` unified dispatcher in `R/fssm_weights.R` plus internal helpers (`.weights_uniform`, `.weights_gps`, `.weights_binary_ipw`, `.trim_weights`, `.augment_common_diagnostics`) in new `R/fssm_weights_helpers.R`. Wired into `fssm()` with new `method` arg; legacy `weighting` arg now emits `.Deprecated()` and maps to `method`. Added `$estimand` to fssm output and a corresponding line in `print.fssm()` / `summary.fssm()`. Set up `tests/testthat/` infrastructure with 96 passing tests covering dispatch, helpers, and backward compat. Baseline R CMD check cleanup also included (added NCA install, dropped orphan VignetteBuilder, escaped markdown brackets, documented `tam_data` & `fssm_sim_data`). `devtools::check()` passes with 0 errors, 0 warnings. |

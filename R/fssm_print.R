@@ -41,6 +41,10 @@ print.fssm <- function(x, digits = 3, ...) {
     cat("  Weighting Method:     UNIFORM (no confounders)\n")
     cat("  Confounders:          None\n")
   }
+  est <- if (is.null(x$estimand)) NA_character_ else x$estimand
+  cat("  Estimand:            ",
+      if (is.na(est)) "NA (associational, uniform weights)" else est,
+      "\n")
   cat("\n")
 
   # ============================================================================
@@ -472,6 +476,10 @@ check_fssm <- function(x) {
   cat("  Predictors:", length(x$predictors), "\n")
   cat("  Sample Size:", nrow(x$data_rescaled), "\n")
   cat("  Weighting:", if (length(x$confounders) == 0) "Uniform" else toupper(x$weighting_method), "\n")
+  est <- if (is.null(x$estimand)) NA_character_ else x$estimand
+  cat("  Estimand:",
+      if (is.na(est)) "NA (associational, uniform weights)" else est,
+      "\n")
   if (length(x$confounders) > 0) {
     cat("  Confounders:", paste(x$confounders, collapse = ", "), "\n")
   }
