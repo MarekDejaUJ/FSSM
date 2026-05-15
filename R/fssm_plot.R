@@ -29,7 +29,9 @@
 #' @param y_axis Character. Variable for y-axis. Same options as x_axis,
 #'   plus "performance" (default, cIPMA baseline).
 #' @param bubble_size Character. Variable for bubble size. Options:
-#'   "performance", "fail_percentage", "violation_mass", "discriminative_power", "none".
+#'   "nca_d", "performance", "fail_percentage", "violation_mass",
+#'   "discriminative_power", "ess", "none". Dashboard IPMA panels use `NCA_d`
+#'   so bubble size is not redundant with the performance axis.
 #' @param color_by Character. Variable for color grouping. Options:
 #'   "necessity", "sufficiency", "claim_count", "none".
 #' @param show_quadrants Logical. Show quadrant dividing lines at means. Default TRUE.
@@ -59,8 +61,9 @@
 plot.fssm <- function(x,
                       x_axis = c("importance", "alpha", "delta", "epsilon", "beta", "nca_d"),
                       y_axis = c("performance", "alpha", "delta", "epsilon", "beta", "importance", "nca_d"),
-                      bubble_size = c("performance", "fail_percentage", "violation_mass",
-                                      "discriminative_power", "none"),
+                      bubble_size = c("nca_d", "performance", "fail_percentage",
+                                      "violation_mass", "discriminative_power",
+                                      "ess", "none"),
                       color_by = c("necessity", "sufficiency", "claim_count", "none"),
                       show_quadrants = TRUE,
                       show_labels = TRUE,
@@ -172,7 +175,11 @@ plot.fssm <- function(x,
   # Bubble size
   # ============================================================================
 
-  if (bubble_size == "performance") {
+  if (bubble_size == "nca_d") {
+    df$Size_var <- pmax(df$NCA_d, 0.01)
+    df$Size_var[!is.finite(df$Size_var)] <- 0.01
+    size_label <- "NCA Effect Size"
+  } else if (bubble_size == "performance") {
     df$Size_var <- df$Performance
     size_label <- "Performance"
   } else if (bubble_size == "fail_percentage") {
@@ -184,6 +191,11 @@ plot.fssm <- function(x,
   } else if (bubble_size == "discriminative_power") {
     df$Size_var <- pmin(df$Discriminative_Power, 100)
     size_label <- "Discriminative Power"
+  } else if (bubble_size == "ess") {
+    ess <- .dashboard_ess_by_construct(x)
+    df$Size_var <- pmax(ess[df$Construct], 1)
+    df$Size_var[!is.finite(df$Size_var)] <- 1
+    size_label <- "Effective Sample Size"
   } else {
     df$Size_var <- 10
     size_label <- NULL
@@ -350,12 +362,17 @@ create_plot_subtitle <- function(x_axis, y_axis, color_by, crisp) {
 #' @param constructs Character vector. Which constructs to plot. Default is all.
 #' @param show_points Logical. Show endpoint markers. Default TRUE.
 #' @param show_ci Logical. Show confidence bands (if available). Default FALSE.
+#' @param facet Logical. Facet by construct for static dashboards. Default FALSE.
 #'
 #' @return A ggplot object.
 #'
 #' @import ggplot2
 #' @export
-plot_dose_response <- function(x, constructs = NULL, show_points = TRUE, show_ci = FALSE) {
+plot_dose_response <- function(x,
+                               constructs = NULL,
+                               show_points = TRUE,
+                               show_ci = FALSE,
+                               facet = FALSE) {
 
   if (is.null(constructs)) constructs <- x$predictors
 
@@ -405,6 +422,12 @@ plot_dose_response <- function(x, constructs = NULL, show_points = TRUE, show_ci
     p <- p + ggplot2::geom_point(data = key_points, size = 4)
   }
 
+  if (isTRUE(facet)) {
+    p <- p +
+      ggplot2::facet_wrap(~ Construct, ncol = 2) +
+      ggplot2::guides(color = "none", fill = "none")
+  }
+
   p <- p +
     ggplot2::scale_x_continuous(
       breaks = seq(0, 1, 0.25),
@@ -441,6 +464,8 @@ plot_dose_response <- function(x, constructs = NULL, show_points = TRUE, show_ci
 #' @param type Character. Plot type: "heatmap" (default) or "bar".
 #' @param crisp Logical. Show crisp (TRUE) or fuzzy (FALSE, default) claims.
 #' @param show_thresholds Logical. Show threshold lines (bar plot only). Default TRUE.
+#' @param boot Optional `fssm_boot` object. When supplied, heatmap cells include
+#'   bootstrap confidence interval bars. If `NULL`, `x$boot` is used when present.
 #'
 #' @return A ggplot object.
 #'
@@ -449,11 +474,13 @@ plot_dose_response <- function(x, constructs = NULL, show_points = TRUE, show_ci
 plot_claims_comparison <- function(x,
                                    type = c("heatmap", "bar"),
                                    crisp = FALSE,
-                                   show_thresholds = TRUE) {
+                                   show_thresholds = TRUE,
+                                   boot = NULL) {
 
   type <- match.arg(type)
   df <- x$results
   thresholds <- x$thresholds
+  if (is.null(boot) && inherits(x$boot, "fssm_boot")) boot <- x$boot
 
   # Prepare long format data
   prefix <- if (crisp) "Crisp_" else "Fuzzy_"
@@ -486,6 +513,9 @@ plot_claims_comparison <- function(x,
 
   claims_long$Threshold <- rep(threshold_values, each = nrow(df))
   claims_long$Supported <- claims_long$Value >= claims_long$Threshold
+  claims_long$Claim_Num <- as.numeric(claims_long$Claim)
+
+  ci_overlay <- .claims_ci_overlay(boot, claims_long)
 
   # ============================================================================
   # Heatmap
@@ -493,7 +523,7 @@ plot_claims_comparison <- function(x,
 
   if (type == "heatmap") {
     p <- ggplot2::ggplot(claims_long,
-                         ggplot2::aes(x = Claim, y = Construct, fill = Value)) +
+                         ggplot2::aes(x = Claim_Num, y = Construct, fill = Value)) +
       ggplot2::geom_tile(color = "white", linewidth = 0.5) +
       ggplot2::geom_text(
         ggplot2::aes(label = sprintf("%.2f", Value)),
@@ -502,6 +532,10 @@ plot_claims_comparison <- function(x,
       ggplot2::scale_fill_gradient2(
         low = "#d73027", mid = "#ffffbf", high = "#1a9850",
         midpoint = 0.5, limits = c(0, 1), name = "Value"
+      ) +
+      ggplot2::scale_x_continuous(
+        breaks = seq_along(levels(claims_long$Claim)),
+        labels = levels(claims_long$Claim)
       ) +
       ggplot2::labs(
         title = paste("Causal Claims Comparison", if(crisp) "(Crisp)" else "(Fuzzy)"),
@@ -513,6 +547,24 @@ plot_claims_comparison <- function(x,
         axis.text.x = ggplot2::element_text(size = 9),
         panel.grid = ggplot2::element_blank()
       )
+
+    if (!is.null(ci_overlay) && nrow(ci_overlay) > 0L) {
+      p <- p +
+        ggplot2::geom_segment(
+          data = ci_overlay,
+          ggplot2::aes(x = xmin, xend = xmax, y = Construct, yend = Construct),
+          inherit.aes = FALSE,
+          linewidth = 0.9,
+          color = "grey15"
+        ) +
+        ggplot2::geom_point(
+          data = ci_overlay,
+          ggplot2::aes(x = x, y = Construct),
+          inherit.aes = FALSE,
+          size = 1.8,
+          color = "grey15"
+        )
+    }
 
     # ============================================================================
     # Bar plot
@@ -721,11 +773,19 @@ plot_bottleneck <- function(x, highlight_target = TRUE) {
   # Highlight target level
   if (highlight_target) {
     target <- x$thresholds$target_level
+    label_x <- min(100, target + 2)
+    label_y <- max(bn_long$Required_X, na.rm = TRUE) * 0.95
     p <- p + ggplot2::geom_vline(
       xintercept = target, linetype = "dashed", color = "grey30", linewidth = 0.8
     ) +
-      ggplot2::annotate("text", x = target, y = max(bn_long$Required_X, na.rm = TRUE),
-                        label = paste0("Target = ", target), hjust = -0.1, vjust = 1)
+      ggplot2::annotate(
+        "text",
+        x = label_x,
+        y = label_y,
+        label = paste0("T = ", target),
+        hjust = 0,
+        vjust = 1
+      )
   }
 
   p <- p +
@@ -751,32 +811,168 @@ plot_bottleneck <- function(x, highlight_target = TRUE) {
 #' IPMA, claims, and dose-response plots.
 #'
 #' @param x An fssm object.
+#' @param boot Optional `fssm_boot` object used to overlay uncertainty in the
+#'   claims heatmap. If `NULL`, `x$boot` is used when present.
 #'
 #' @return A combined ggplot object (requires patchwork package).
 #'
 #' @export
-plot_dashboard <- function(x) {
+plot_dashboard <- function(x, boot = NULL) {
 
   if (!requireNamespace("patchwork", quietly = TRUE)) {
     stop("Package 'patchwork' required for dashboard. Install with: install.packages('patchwork')")
   }
 
-  # Create individual plots
-  p1 <- plot.fssm(x, x_axis = "importance", y_axis = "performance",
-                  color_by = "necessity", show_labels = TRUE) +
-    ggplot2::ggtitle("IPMA: Importance vs Performance")
+  if (is.null(boot) && inherits(x$boot, "fssm_boot")) boot <- x$boot
 
-  p2 <- plot_claims_comparison(x, type = "heatmap") +
+  if (.has_route_a_importance(x)) {
+    p1 <- plot.fssm(
+      x,
+      x_axis = "importance",
+      y_axis = "performance",
+      bubble_size = "nca_d",
+      color_by = "necessity",
+      show_labels = TRUE
+    ) +
+      ggplot2::ggtitle("IPMA: Importance vs Performance")
+  } else {
+    p1 <- plot.fssm(
+      x,
+      x_axis = "nca_d",
+      y_axis = "performance",
+      bubble_size = "ess",
+      color_by = "necessity",
+      show_labels = TRUE
+    ) +
+      ggplot2::ggtitle("NCA Effect Size vs Performance")
+  }
+
+  p2 <- plot_claims_comparison(x, type = "heatmap", boot = boot) +
     ggplot2::ggtitle("Causal Claims Heatmap")
 
-  p3 <- plot_dose_response(x) +
+  p3 <- plot_dose_response(x, facet = TRUE) +
     ggplot2::ggtitle("Dose-Response Curves")
 
   p4 <- plot_bottleneck(x) +
     ggplot2::ggtitle("NCA Bottlenecks")
 
-  # Combine using patchwork
-  patchwork::wrap_plots(p1, p2, p3, p4, ncol = 2)
+  patchwork::wrap_plots(p1, p2, p3, p4, ncol = 2, guides = "collect") +
+    patchwork::plot_annotation(
+      title = .dashboard_title(x),
+      subtitle = .dashboard_subtitle(x)
+    ) &
+    ggplot2::theme(legend.position = "bottom")
+}
+
+
+#' @keywords internal
+#' @noRd
+.has_route_a_importance <- function(x) {
+  if (is.null(x$results) || !"Importance" %in% names(x$results)) return(FALSE)
+  any(is.finite(suppressWarnings(as.numeric(x$results$Importance))))
+}
+
+#' @keywords internal
+#' @noRd
+.dashboard_title <- function(x) {
+  estimand <- x$estimand %||% NA_character_
+  if (is.na(estimand) || !nzchar(estimand)) estimand <- "unweighted descriptive"
+  paste0("FSSM Dashboard - Estimand: ", estimand)
+}
+
+#' @keywords internal
+#' @noRd
+.dashboard_subtitle <- function(x) {
+  method <- x$method %||% x$weighting_method %||% "none"
+  parts <- c(paste0("Method: ", method))
+
+  ess <- .dashboard_min_ess(x)
+  if (is.finite(ess)) parts <- c(parts, paste0("ESS: ", round(ess, 1)))
+
+  max_smd <- .dashboard_max_smd(x)
+  if (is.finite(max_smd)) parts <- c(parts, paste0("Max |SMD|: ", sprintf("%.3f", max_smd)))
+
+  paste(parts, collapse = " | ")
+}
+
+#' @keywords internal
+#' @noRd
+.dashboard_ess_by_construct <- function(x) {
+  constructs <- x$results$Construct
+  out <- stats::setNames(rep(NA_real_, length(constructs)), constructs)
+  if (is.null(x$weight_diagnostics)) return(out)
+  for (pred in constructs) {
+    diag <- x$weight_diagnostics[[pred]]
+    if (!is.null(diag$ess) && is.finite(diag$ess)) out[[pred]] <- diag$ess
+  }
+  out
+}
+
+#' @keywords internal
+#' @noRd
+.dashboard_min_ess <- function(x) {
+  ess <- .dashboard_ess_by_construct(x)
+  if (length(ess) == 0L || all(!is.finite(ess))) return(NA_real_)
+  min(ess, na.rm = TRUE)
+}
+
+#' @keywords internal
+#' @noRd
+.dashboard_max_smd <- function(x) {
+  if (is.null(x$weight_diagnostics)) return(NA_real_)
+  vals <- vapply(x$weight_diagnostics, function(diag) {
+    if (!is.null(diag$max_smd)) diag$max_smd else NA_real_
+  }, numeric(1))
+  if (length(vals) == 0L || all(!is.finite(vals))) return(NA_real_)
+  max(vals, na.rm = TRUE)
+}
+
+#' @keywords internal
+#' @noRd
+.claims_ci_overlay <- function(boot, claims_long) {
+  if (!inherits(boot, "fssm_boot") || is.null(boot$ci)) return(NULL)
+  ci <- boot$ci
+  needed <- c("predictor", "claim", "lower", "upper")
+  if (!all(needed %in% names(ci))) return(NULL)
+
+  ci$Construct <- ci$predictor
+  ci$Claim <- factor(
+    c(
+      alpha = "Alpha\n(Typ. Suff.)",
+      epsilon = "1-Epsilon\n(Typ. Nec.)",
+      delta = "Delta\n(Prob. Suff.)",
+      beta = "1-Beta\n(Prob. Nec.)"
+    )[ci$claim],
+    levels = levels(claims_long$Claim)
+  )
+  ci$lower_display <- ci$lower
+  ci$upper_display <- ci$upper
+  ci$estimate_display <- if ("estimate" %in% names(ci)) {
+    ci$estimate
+  } else {
+    (ci$lower + ci$upper) / 2
+  }
+  flip <- ci$claim %in% c("epsilon", "beta")
+  ci$lower_display[flip] <- 1 - ci$upper[flip]
+  ci$upper_display[flip] <- 1 - ci$lower[flip]
+  ci$estimate_display[flip] <- 1 - ci$estimate_display[flip]
+
+  ci <- ci[is.finite(ci$lower_display) & is.finite(ci$upper_display) &
+             is.finite(ci$estimate_display) &
+             !is.na(ci$Claim), , drop = FALSE]
+  if (nrow(ci) == 0L) return(NULL)
+
+  ci$Claim_Num <- as.numeric(ci$Claim)
+  lo <- pmax(pmin(ci$lower_display, ci$upper_display), 0)
+  hi <- pmin(pmax(ci$lower_display, ci$upper_display), 1)
+  data.frame(
+    Construct = ci$Construct,
+    Claim = ci$Claim,
+    x = ci$Claim_Num - 0.35 + 0.70 * pmin(pmax(ci$estimate_display, 0), 1),
+    xmin = ci$Claim_Num - 0.35 + 0.70 * lo,
+    xmax = ci$Claim_Num - 0.35 + 0.70 * hi,
+    stringsAsFactors = FALSE
+  )
 }
 
 
@@ -787,6 +983,7 @@ plot_dashboard <- function(x) {
 utils::globalVariables(c(
   "X_var", "Y_var", "Size_var", "Color_var", "Construct",
   "mu_S", "E_mu_Y", "Claim", "Value", "Supported", "Threshold",
+  "Claim_Num", "xmin", "xmax",
   "X_star", "Y_star", "weight", "mu_N", "mu_Y",
   "Y_level", "Required_X", "Label", "Uplift", ".data",
   "predictor", "claim", "estimate", "T_Y", "propensity", "treatment",

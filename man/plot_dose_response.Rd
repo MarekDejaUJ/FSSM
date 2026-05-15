@@ -4,7 +4,13 @@
 \alias{plot_dose_response}
 \title{Plot Dose-Response Curves}
 \usage{
-plot_dose_response(x, constructs = NULL, show_points = TRUE, show_ci = FALSE)
+plot_dose_response(
+  x,
+  constructs = NULL,
+  show_points = TRUE,
+  show_ci = FALSE,
+  facet = FALSE
+)
 }
 \arguments{
 \item{x}{An fssm object.}
@@ -14,6 +20,8 @@ plot_dose_response(x, constructs = NULL, show_points = TRUE, show_ci = FALSE)
 \item{show_points}{Logical. Show endpoint markers. Default TRUE.}
 
 \item{show_ci}{Logical. Show confidence bands (if available). Default FALSE.}
+
+\item{facet}{Logical. Facet by construct for static dashboards. Default FALSE.}
 }
 \value{
 A ggplot object.

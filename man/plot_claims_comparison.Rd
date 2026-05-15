@@ -8,7 +8,8 @@ plot_claims_comparison(
   x,
   type = c("heatmap", "bar"),
   crisp = FALSE,
-  show_thresholds = TRUE
+  show_thresholds = TRUE,
+  boot = NULL
 )
 }
 \arguments{
@@ -19,6 +20,9 @@ plot_claims_comparison(
 \item{crisp}{Logical. Show crisp (TRUE) or fuzzy (FALSE, default) claims.}
 
 \item{show_thresholds}{Logical. Show threshold lines (bar plot only). Default TRUE.}
+
+\item{boot}{Optional \code{fssm_boot} object. When supplied, heatmap cells include
+bootstrap confidence interval bars. If \code{NULL}, \code{x$boot} is used when present.}
 }
 \value{
 A ggplot object.

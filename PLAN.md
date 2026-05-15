@@ -8,7 +8,7 @@ delivers 80% of the weighting value; Phase 3 makes the package simulation-ready
 and publication-ready (bootstrap CIs, diagnostics); Phase 5 is the publishable
 AIPW contribution; Phase 7 adds non-parametric distribution matching.
 
-**Current status:** Phase 5 complete — Phase 6 next
+**Current status:** Phases 1–6 complete
 
 ---
 
@@ -435,14 +435,14 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
 
 ### Tasks
 
-- [ ] **6.1 — Fix IPMA bubble panel (top-left)**
+- [x] **6.1 — Fix IPMA bubble panel (top-left)**
   - Change bubble size from Performance (redundant with y-axis) to `NCA_d`
   - Update size legend accordingly (e.g., "NCA Effect Size: 0.2 / 0.4 / 0.6")
   - Keep necessity color encoding (blue/not) — it contributes nothing for A1
     (all predictors necessary) but will matter for datasets where some aren't
   - Document this in the plotting function's roxygen2
 
-- [ ] **6.2 — Fix dose-response panel (bottom-left)**
+- [x] **6.2 — Fix dose-response panel (bottom-left)**
   - Evaluate faceting vs bold-on-hover vs sequential highlighting
   - If non-monotonicity detected (e.g., Emotional_Value bending down after
     μ_S ≈ 0.75), add annotation or visual flag
@@ -452,20 +452,20 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
     - Option C: interactive plotly hover (if HTML output)
   - Choose the option that works best in static PDF (for the paper)
 
-- [ ] **6.3 — Fix NCA bottleneck panel (bottom-right)**
+- [x] **6.3 — Fix NCA bottleneck panel (bottom-right)**
   - Move "Target = 85" annotation to avoid collision with y-axis tick label
   - Shorten to "T = 85" if horizontal space is tight
   - Ensure annotation is readable at typical figure widths (3.5" single column,
     7" full width)
 
-- [ ] **6.4 — Collapse duplicate legends**
+- [x] **6.4 — Collapse duplicate legends**
   - Currently two "Construct" legends at bottom (one from dose-response, one from NCA)
   - Same five constructs, same colors → redundant
   - Use `patchwork::plot_layout(guides = "collect")` if using patchwork
   - Or `cowplot::get_legend()` + manual placement if using cowplot
   - Result: single shared "Construct" legend at bottom of figure
 
-- [ ] **6.5 — Route B portability**
+- [x] **6.5 — Route B portability**
   - Detect analytical route: check if `fssm_result` contains PLS-SEM Importance
     (Route A) or not (Route B / raw data)
   - If Route B (Importance is NA/missing):
@@ -476,19 +476,19 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
   - Graceful layout rebalancing: 2×2 grid preserved, just different top-left content
   - Test both routes render without error
 
-- [ ] **6.6 — Add estimand and method info to dashboard title/subtitle**
+- [x] **6.6 — Add estimand and method info to dashboard title/subtitle**
   - Display: "FSSM Dashboard — Estimand: ATO (overlap subpopulation)" or similar
   - Subtitle: "Method: ebal | ESS: 142 | Max |SMD|: 0.03"
   - Pull from `fssm_result$estimand`, `fssm_result$method`,
     `fssm_result$weight_diagnostics`
 
-- [ ] **6.7 — Optional: CI error bars on heatmap if `fssm_boot` available**
+- [x] **6.7 — Optional: CI error bars on heatmap if `fssm_boot` available**
   - If `plot.fssm()` receives an `fssm_boot` object (or the fssm_result has `$boot`),
     add horizontal error bars to the heatmap cells
   - This makes the heatmap panel show point estimate + uncertainty in one view
   - If no bootstrap results available, heatmap renders as before (no error)
 
-- [ ] **6.8 — Tests for Phase 6**
+- [x] **6.8 — Tests for Phase 6** — 428/428 pass, 1 raking test skipped locally because `survey` is not installed
   - `test-dashboard.R`:
     - Dashboard renders without error for Route A (PLS-SEM) data
     - Dashboard renders without error for Route B (raw data) data
@@ -501,8 +501,8 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
     - Figure exports at standard widths (3.5", 7") without clipping
   - All Phase 1 + 2 + 3 + 4 + 5 tests still pass
 
-- [ ] **6.9 — `devtools::check()` passes clean**
-- [ ] **6.10 — Commit and tag: `CE-phase-6-complete`**
+- [x] **6.9 — `devtools::check()` passes clean** — 0 errors, 0 warnings; 1 transient future-timestamp NOTE
+- [x] **6.10 — Commit and tag: `CE-phase-6-complete`**
 
 ### Acceptance Criteria
 
@@ -637,3 +637,4 @@ _Updated by agent after each session._
 | 2026-05-15 | 3 | 3.1 – 3.13 | Phase 3 complete. Bootstrap, BCa/percentile CIs, positivity, sensitivity, analytic SEs, 346 tests, `devtools::check()` OK; committed/tagged after moving repo out of OneDrive. |
 | 2026-05-15 | 4 | 4.1 – 4.11 | Phase 4 complete. Survey raking/post-stratification, `population_margins`, `base_weights`, POP diagnostics, bootstrap support, 370 tests passing; `devtools::check()` 0 errors/0 warnings. |
 | 2026-05-15 | 5 | 5.1 – 5.9 | Phase 5 complete. AIPW propensity/outcome path, IF SEs, outcome diagnostics, formula/named model overrides, bootstrap refit support, 406 tests passing; `devtools::check()` 0 errors/0 warnings. |
+| 2026-05-15 | 6 | 6.1 – 6.10 | Phase 6 complete. Dashboard Route A/B handling, NCA_d bubbles, faceted dose response, shared legends, metadata subtitle, heatmap CIs, 428 tests passing; `devtools::check()` 0 errors/0 warnings. |

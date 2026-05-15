@@ -8,8 +8,8 @@
   x,
   x_axis = c("importance", "alpha", "delta", "epsilon", "beta", "nca_d"),
   y_axis = c("performance", "alpha", "delta", "epsilon", "beta", "importance", "nca_d"),
-  bubble_size = c("performance", "fail_percentage", "violation_mass",
-    "discriminative_power", "none"),
+  bubble_size = c("nca_d", "performance", "fail_percentage", "violation_mass",
+    "discriminative_power", "ess", "none"),
   color_by = c("necessity", "sufficiency", "claim_count", "none"),
   show_quadrants = TRUE,
   show_labels = TRUE,
@@ -35,7 +35,9 @@
 plus "performance" (default, cIPMA baseline).}
 
 \item{bubble_size}{Character. Variable for bubble size. Options:
-"performance", "fail_percentage", "violation_mass", "discriminative_power", "none".}
+"nca_d", "performance", "fail_percentage", "violation_mass",
+"discriminative_power", "ess", "none". Dashboard IPMA panels use \code{NCA_d}
+so bubble size is not redundant with the performance axis.}
 
 \item{color_by}{Character. Variable for color grouping. Options:
 "necessity", "sufficiency", "claim_count", "none".}

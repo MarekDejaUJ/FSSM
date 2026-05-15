@@ -4,10 +4,13 @@
 \alias{plot_dashboard}
 \title{Plot FSSM Summary Dashboard}
 \usage{
-plot_dashboard(x)
+plot_dashboard(x, boot = NULL)
 }
 \arguments{
 \item{x}{An fssm object.}
+
+\item{boot}{Optional \code{fssm_boot} object used to overlay uncertainty in the
+claims heatmap. If \code{NULL}, \code{x$boot} is used when present.}
 }
 \value{
 A combined ggplot object (requires patchwork package).
