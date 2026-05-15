@@ -788,5 +788,7 @@ utils::globalVariables(c(
   "X_var", "Y_var", "Size_var", "Color_var", "Construct",
   "mu_S", "E_mu_Y", "Claim", "Value", "Supported", "Threshold",
   "X_star", "Y_star", "weight", "mu_N", "mu_Y",
-  "Y_level", "Required_X", "Label", "Uplift"
+  "Y_level", "Required_X", "Label", "Uplift", ".data",
+  "predictor", "claim", "estimate", "T_Y", "propensity", "treatment",
+  "value", "lower", "upper", "w", "CI_lower", "CI_upper"
 ))

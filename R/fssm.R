@@ -37,7 +37,8 @@
 #'   target ("ATE", "ATT", "ATO", "POP", or `NA`).
 #'
 #' @importFrom NCA nca_analysis
-#' @importFrom stats pnorm sd lm glm binomial dnorm predict residuals coef quantile
+#' @importFrom stats pnorm sd lm glm binomial dnorm predict residuals coef quantile complete.cases median setNames
+#' @importFrom utils head getFromNamespace
 #' @export
 fssm <- function(input,
                  target_construct,
@@ -479,7 +480,9 @@ fssm <- function(input,
   claims_list <- list()
   membership_list <- list()
   weights_list <- list()
+  weight_results <- list()
   weight_diagnostics <- list()
+  propensity_scores <- list()
   weight_estimands <- character(0)
 
   # Data frame passed to compute_fssm_weights(): supply confounder columns plus
@@ -525,7 +528,10 @@ fssm <- function(input,
     )
 
     weights_list[[pred]] <- wt_result$weights
+    weight_results[[pred]] <- wt_result
     weight_diagnostics[[pred]] <- wt_result$diagnostics
+    propensity_scores[[pred]] <- wt_result$propensity %||%
+      wt_result$diagnostics$propensity_scores %||% NULL
     weight_estimands <- c(weight_estimands, wt_result$estimand)
 
     # Calculate all four causal claims
@@ -581,7 +587,9 @@ fssm <- function(input,
     bottleneck_full = nca_results$bottleneck_full,
     membership = membership_list,
     weights = weights_list,
+    weight_results = weight_results,
     weight_diagnostics = weight_diagnostics,
+    propensity_scores = propensity_scores,
     weighting_method = method,        # legacy slot; now mirrors `method`
     method = method,                  # new canonical slot (CE branch)
     estimand = run_estimand,          # new field: "ATE", "ATT", "ATO", "POP", NA
@@ -600,8 +608,11 @@ fssm <- function(input,
     predictors = predictors,
     target_construct = target_construct,
     boot_model = if (inherits(input, "boot_seminr_model")) input else NULL,
-    pls_model = pls_model
+    pls_model = pls_model,
+    call = match.call()
   )
+
+  output$se <- .analytic_se_fssm(output)
 
   class(output) <- "fssm"
   output

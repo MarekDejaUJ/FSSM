@@ -49,3 +49,88 @@
     indicator_weighting = "entropy"
   )
 }
+
+.toy_fssm_result <- function(seed = 1L, n = 80L, method = "none") {
+  withr::local_seed(seed)
+  raw <- data.frame(
+    Z1 = rnorm(n),
+    Z2 = rbinom(n, 1, 0.5)
+  )
+  lv <- data.frame(
+    X1 = pmin(100, pmax(0, 55 + 12 * raw$Z1 + rnorm(n, sd = 8))),
+    X2 = pmin(100, pmax(0, 52 + 10 * raw$Z2 + rnorm(n, sd = 9))),
+    Y = pmin(100, pmax(0, 50 + 0.25 * (55 + 12 * raw$Z1) +
+                         0.20 * (52 + 10 * raw$Z2) + rnorm(n, sd = 10)))
+  )
+  predictors <- c("X1", "X2")
+  bottlenecks <- list(X1 = 55, X2 = 50)
+  memberships <- list()
+  weights <- list()
+  weight_results <- list()
+  weight_diagnostics <- list()
+  propensity_scores <- list()
+  claims <- list()
+  confounders <- if (identical(method, "none")) character(0) else c("Z1", "Z2")
+
+  for (pred in predictors) {
+    mem <- calculate_membership(lv[[pred]], lv$Y, bottlenecks[[pred]], 75)
+    wt <- compute_fssm_weights(
+      X_star = lv[[pred]],
+      mu_S = mem$mu_S,
+      T_X = bottlenecks[[pred]],
+      data = raw,
+      confounders = if (length(confounders) > 0L) confounders else NULL,
+      method = method
+    )
+    memberships[[pred]] <- mem
+    weights[[pred]] <- wt$weights
+    weight_results[[pred]] <- wt
+    weight_diagnostics[[pred]] <- wt$diagnostics
+    ps <- wt$propensity
+    if (is.null(ps)) ps <- wt$diagnostics$propensity_scores
+    if (!is.null(ps)) propensity_scores[[pred]] <- ps
+    claims[[pred]] <- calculate_all_claims(
+      membership = mem,
+      X_star = lv[[pred]],
+      Y_star = lv$Y,
+      T_X = bottlenecks[[pred]],
+      T_Y = 75,
+      weights = wt$weights
+    )
+  }
+
+  res <- list(
+    results = data.frame(
+      Construct = predictors,
+      Fuzzy_Alpha = vapply(claims, function(x) x$fuzzy$alpha, numeric(1)),
+      Fuzzy_Epsilon = vapply(claims, function(x) x$fuzzy$epsilon, numeric(1)),
+      Fuzzy_Delta = vapply(claims, function(x) x$fuzzy$delta, numeric(1)),
+      Fuzzy_Beta = vapply(claims, function(x) x$fuzzy$beta, numeric(1)),
+      stringsAsFactors = FALSE
+    ),
+    claims = claims,
+    bottleneck_levels = bottlenecks,
+    membership = memberships,
+    weights = weights,
+    weight_results = weight_results,
+    weight_diagnostics = weight_diagnostics,
+    propensity_scores = propensity_scores,
+    weighting_method = method,
+    method = method,
+    estimand = if (identical(method, "none")) NA_character_ else "ATE",
+    thresholds = list(alpha = 0.85, epsilon = 0.05, delta = 0.15,
+                      beta = 0.20, target_level = 75),
+    data_rescaled = lv,
+    raw_data = raw,
+    metadata = list(type = "toy"),
+    scales = NULL,
+    confounders = confounders,
+    predictors = predictors,
+    target_construct = "Y",
+    boot_model = NULL,
+    pls_model = NULL
+  )
+  res$se <- fssm:::.analytic_se_fssm(res)
+  class(res) <- "fssm"
+  res
+}

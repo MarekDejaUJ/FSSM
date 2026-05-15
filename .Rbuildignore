@@ -1,3 +1,14 @@
 ^.*\.Rproj$
 ^\.Rproj\.user$
 ^data-raw$
+^\.agents$
+^\.claude$
+^AGENTS\.md$
+^CLAUDE\.md$
+^PLAN\.md$
+^tam\.csv$
+^fssm\.Rcheck$
+^fssm_.*\.tar\.gz$
+^tree\.txt$
+^LICENSE$
+^check-phase.*$

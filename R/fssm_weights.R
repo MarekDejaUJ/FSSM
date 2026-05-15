@@ -495,7 +495,7 @@ calculate_gps_weights <- function(mu_S,
 #' @details
 #' The binary IPW procedure:
 #' 1. Dichotomize treatment: T = 1 if X >= T_X, else 0
-#' 2. Fit logistic model: P(T=1 | Z) = logit^{-1}(Z * beta)
+#' 2. Fit logistic model: P(T=1 | Z) using the inverse-logit of Z * beta
 #' 3. Calculate propensity score: e(Z) = predicted probability
 #' 4. Calculate stabilized weight:
 #'    - Treated (T=1): w = P(T=1) / e(Z)
@@ -648,11 +648,16 @@ calculate_binary_weights <- function(X_star,
 
   full_weights <- rep(NA_real_, n)
   full_weights[complete_idx] <- normalized_weights
+  full_propensity <- rep(NA_real_, n)
+  full_propensity[complete_idx] <- propensity_scores
 
   # Impute missing with mean weight
   if (any(is.na(full_weights))) {
     mean_weight <- mean(normalized_weights, na.rm = TRUE)
     full_weights[is.na(full_weights)] <- mean_weight
+  }
+  if (any(is.na(full_propensity))) {
+    full_propensity[is.na(full_propensity)] <- p_treated
   }
 
   # Final renormalization
@@ -698,6 +703,7 @@ calculate_binary_weights <- function(X_star,
     ess_ratio = ess_ratio,
     model_converged = ps_model$converged,
     auc = auc,
+    propensity_scores = full_propensity,
     ps_bounds = ps_bounds,
     trim_quantiles = trim_quantiles,
     weight_stats = weight_stats

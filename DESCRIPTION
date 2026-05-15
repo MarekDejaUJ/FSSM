@@ -6,8 +6,7 @@ Date: 2026-05-13
 Authors@R: 
     person("Marek", "Deja", 
            email = "marek.deja@uj.edu.pl", 
-           role = c("aut", "cre"),
-           comment = c(ORCID = "YOUR-ORCID-ID"))
+           role = c("aut", "cre"))
 Description: Implements the Fuzzy Subjective Structure Model (FSSM), a hybrid 
     causal procedure for analyzing information behaviour in academic settings. 
     FSSM integrates PLS-SEM sufficiency paths, NCA necessity bottlenecks, and 
@@ -26,8 +25,7 @@ Imports:
     ggplot2 (>= 3.4.0),
     ggrepel (>= 0.9.0),
     NCA (>= 4.0.0),
-    stats,
-    scales
+    stats
 Suggests:
     seminr (>= 2.3.0),
     testthat (>= 3.0.0),

@@ -14,3 +14,7 @@ vignettes/*.pdf
 tam.csv
 data-raw/
 tests/integration/out/
+fssm.Rcheck/
+fssm_*.tar.gz
+check-phase*/
+tree.txt

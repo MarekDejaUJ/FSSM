@@ -42,7 +42,7 @@ scores, then computes stabilized weights.
 The binary IPW procedure:
 \enumerate{
 \item Dichotomize treatment: T = 1 if X >= T_X, else 0
-\item Fit logistic model: P(T=1 | Z) = logit^{-1}(Z * beta)
+\item Fit logistic model: P(T=1 | Z) using the inverse-logit of Z * beta
 \item Calculate propensity score: e(Z) = predicted probability
 \item Calculate stabilized weight:
 \itemize{

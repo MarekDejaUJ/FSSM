@@ -131,7 +131,7 @@
   reported_estimand <- if (reported_method != "none") "ATE" else NA_character_
 
   # Recover propensity scores when the model converged
-  prop <- res$diagnostics$propensity_scores  # not exported today; leave NULL if absent
+  prop <- res$diagnostics$propensity_scores
   if (is.null(prop)) prop <- NULL
 
   diag <- .augment_common_diagnostics(res$weights, diag = res$diagnostics)
@@ -463,6 +463,7 @@
   diag$balance_smd_weighted   <- bal$smd_adj
   diag$max_smd                <- bal$max_smd
   diag$balance_table          <- bal$table
+  diag$propensity_scores      <- prop_full
 
   diag <- .augment_common_diagnostics(full_w, diag = diag)
 
