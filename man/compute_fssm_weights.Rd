@@ -16,7 +16,8 @@ compute_fssm_weights(
   trim = c(0.01, 0.99),
   stabilize = FALSE,
   outcome_model = NULL,
-  population_margins = NULL
+  population_margins = NULL,
+  base_weights = NULL
 )
 }
 \arguments{
@@ -46,8 +47,10 @@ If \code{NULL} or empty, uniform weights are returned regardless of \code{method
 \item \code{"matching"} — Matching weights via WeightIt (ATT).
 \item \code{"ebal"} — Entropy balancing via WeightIt (ATE or ATT, see \code{estimand}).
 \item \code{"cbps"} — Covariate balancing propensity score via WeightIt (ATE).
+\item \code{"raking"} — Survey raking to known population margins (POP).
+\item \code{"poststrat"} — Post-stratification to known population strata (POP).
 }
-Phase 3 will add \code{"raking"}, \code{"poststrat"}; Phase 4 will add \code{"aipw"}.}
+Phase 5 will add \code{"aipw"}.}
 
 \item{estimand}{Optional character. Only consulted for \code{method = "ebal"},
 where it must be \code{"ATE"} (default) or \code{"ATT"}. Ignored otherwise.}
@@ -58,10 +61,14 @@ winsorise the raw weights. Default \code{c(0.01, 0.99)}.}
 \item{stabilize}{Logical. Reserved for finer control of WeightIt's
 stabilisation behaviour (currently inferred from \code{method}).}
 
-\item{outcome_model}{Reserved for Phase 4 (\code{"aipw"}). Ignored otherwise.}
+\item{outcome_model}{Reserved for Phase 5 (\code{"aipw"}). Ignored otherwise.}
 
-\item{population_margins}{Reserved for Phase 3 (\code{"raking"}, \code{"poststrat"}).
-Ignored otherwise.}
+\item{population_margins}{Population margin specification for \code{method = "raking"} or \code{"poststrat"}. Must be a list with \code{sample} formulas and
+matching \code{population} data frames.}
+
+\item{base_weights}{Optional numeric vector of sampling/base weights. For
+WeightIt-backed methods these are passed as sampling weights; for survey
+methods they define the starting design weights.}
 }
 \value{
 A list with the following components (the FSSM weight-provider

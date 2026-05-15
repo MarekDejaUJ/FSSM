@@ -34,6 +34,7 @@ Suggests:
     patchwork,
     WeightIt (>= 1.0.0),
     cobalt (>= 4.0.0),
+    survey (>= 4.0),
     knitr,
     rmarkdown
 URL: https://github.com/marekdeja/fssm,

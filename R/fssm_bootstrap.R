@@ -243,6 +243,8 @@ bootstrap_fssm <- function(fssm_result,
     confounders       = conf,
     method            = x$method %||% "none",
     estimand          = x$estimand %||% NA_character_,
+    population_margins = x$population_margins %||% NULL,
+    base_weights      = x$base_weights %||% NULL,
     bottleneck_levels = x$bottleneck_levels,
     target_level      = x$thresholds$target_level
   )
@@ -279,6 +281,7 @@ bootstrap_fssm <- function(fssm_result,
   idx <- sample.int(n, n, replace = TRUE)
   lv_b <- spec$lv[idx, , drop = FALSE]
   raw_b <- spec$raw[idx, , drop = FALSE]
+  base_b <- if (!is.null(spec$base_weights)) spec$base_weights[idx] else NULL
 
   out <- list(failed = FALSE, claims = vector("list", length(spec$predictors)))
   names(out$claims) <- spec$predictors
@@ -299,7 +302,8 @@ bootstrap_fssm <- function(fssm_result,
       return(out)
     }
 
-    use_method <- if (length(spec$confounders) == 0L) "none" else spec$method
+    use_method <- if (length(spec$confounders) == 0L &&
+                      !spec$method %in% c("raking", "poststrat")) "none" else spec$method
 
     w_res <- tryCatch(
       suppressWarnings(
@@ -311,7 +315,9 @@ bootstrap_fssm <- function(fssm_result,
           confounders = if (length(spec$confounders) > 0L) spec$confounders else NULL,
           method      = use_method,
           estimand    = spec$estimand,
-          trim        = c(0.01, 0.99)
+          trim        = c(0.01, 0.99),
+          population_margins = spec$population_margins,
+          base_weights = base_b
         )
       ),
       error = function(e) NULL
@@ -395,6 +401,7 @@ bootstrap_fssm <- function(fssm_result,
     keep <- setdiff(seq_len(n), i)
     lv_i <- spec$lv[keep, , drop = FALSE]
     raw_i <- spec$raw[keep, , drop = FALSE]
+    base_i <- if (!is.null(spec$base_weights)) spec$base_weights[keep] else NULL
     for (p in predictors) {
       T_X <- spec$bottleneck_levels[[p]]
       if (is.null(T_X) || !is.finite(T_X)) T_X <- spec$target_level
@@ -405,7 +412,8 @@ bootstrap_fssm <- function(fssm_result,
         error = function(e) NULL
       )
       if (is.null(mem)) next
-      use_method <- if (length(spec$confounders) == 0L) "none" else spec$method
+      use_method <- if (length(spec$confounders) == 0L &&
+                        !spec$method %in% c("raking", "poststrat")) "none" else spec$method
       w_res <- tryCatch(
         suppressWarnings(
           compute_fssm_weights(
@@ -416,7 +424,9 @@ bootstrap_fssm <- function(fssm_result,
             confounders = if (length(spec$confounders) > 0L) spec$confounders else NULL,
             method      = use_method,
             estimand    = spec$estimand,
-            trim        = c(0.01, 0.99)
+            trim        = c(0.01, 0.99),
+            population_margins = spec$population_margins,
+            base_weights = base_i
           )
         ),
         error = function(e) NULL

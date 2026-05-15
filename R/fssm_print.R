@@ -7,6 +7,45 @@
 # ==============================================================================
 
 
+#' @keywords internal
+#' @noRd
+.fssm_margin_names <- function(x) {
+  pm <- x$population_margins
+  if (is.null(pm) || is.null(pm$sample)) return(character(0))
+  sample_margins <- pm$sample
+  if (inherits(sample_margins, "formula")) sample_margins <- list(sample_margins)
+  if (!is.list(sample_margins)) return(character(0))
+  vapply(sample_margins, function(fml) paste(all.vars(fml), collapse = ", "),
+         character(1))
+}
+
+#' @keywords internal
+#' @noRd
+.fssm_weighting_label <- function(x) {
+  method <- x$method %||% x$weighting_method %||% "none"
+  if (identical(method, "none") ||
+      (length(x$confounders) == 0L && !method %in% c("raking", "poststrat", "aipw"))) {
+    return("UNIFORM (no confounders)")
+  }
+  toupper(method)
+}
+
+#' @keywords internal
+#' @noRd
+.fssm_estimand_label <- function(x) {
+  est <- if (is.null(x$estimand)) NA_character_ else x$estimand
+  if (is.na(est)) return("NA (associational, uniform weights)")
+  method <- x$method %||% x$weighting_method %||% ""
+  if (identical(est, "POP") && method %in% c("raking", "poststrat")) {
+    margins <- .fssm_margin_names(x)
+    target <- if (identical(method, "raking")) "raked to" else "post-stratified by"
+    if (length(margins) > 0L) {
+      return(paste0("POP (", target, ": ", paste(margins, collapse = "; "), ")"))
+    }
+  }
+  est
+}
+
 #' Print FSSM Results
 #'
 #' @description Displays a concise overview of FSSM analysis results.
@@ -34,17 +73,16 @@ print.fssm <- function(x, digits = 3, ...) {
   cat("  Target Level:        ", x$thresholds$target_level, "\n")
   cat("  Number of Predictors:", length(x$predictors), "\n")
   cat("  Sample Size:         ", nrow(x$data_rescaled), "\n")
+  cat("  Weighting Method:    ", .fssm_weighting_label(x), "\n")
   if (length(x$confounders) > 0) {
-    cat("  Weighting Method:    ", toupper(x$weighting_method), "\n")
     cat("  Confounders:         ", paste(x$confounders, collapse = ", "), "\n")
   } else {
-    cat("  Weighting Method:     UNIFORM (no confounders)\n")
     cat("  Confounders:          None\n")
   }
-  est <- if (is.null(x$estimand)) NA_character_ else x$estimand
-  cat("  Estimand:            ",
-      if (is.na(est)) "NA (associational, uniform weights)" else est,
-      "\n")
+  cat("  Estimand:            ", .fssm_estimand_label(x), "\n")
+  if (identical(x$estimand, "POP")) {
+    cat("  Note: POP estimand describes weighted population averages, not causal effects.\n")
+  }
   cat("\n")
 
   # ============================================================================
@@ -154,7 +192,7 @@ summary.fssm <- function(object, ...) {
   cat("                      FSSM DETAILED SUMMARY                            \n")
   cat("========================================================================\n\n")
 
-  wt_display <- if (length(x$confounders) == 0) "Uniform" else toupper(x$weighting_method)
+  wt_display <- .fssm_weighting_label(x)
   cat("Target:", x$target_construct, "| Level:", x$thresholds$target_level,
       "| N:", nrow(x$data_rescaled), "| Weighting:", wt_display, "\n\n")
 
@@ -475,11 +513,8 @@ check_fssm <- function(x) {
   cat("  Target Level:", x$thresholds$target_level, "\n")
   cat("  Predictors:", length(x$predictors), "\n")
   cat("  Sample Size:", nrow(x$data_rescaled), "\n")
-  cat("  Weighting:", if (length(x$confounders) == 0) "Uniform" else toupper(x$weighting_method), "\n")
-  est <- if (is.null(x$estimand)) NA_character_ else x$estimand
-  cat("  Estimand:",
-      if (is.na(est)) "NA (associational, uniform weights)" else est,
-      "\n")
+  cat("  Weighting:", .fssm_weighting_label(x), "\n")
+  cat("  Estimand:", .fssm_estimand_label(x), "\n")
   if (length(x$confounders) > 0) {
     cat("  Confounders:", paste(x$confounders, collapse = ", "), "\n")
   }
@@ -489,9 +524,9 @@ check_fssm <- function(x) {
   # 2. GPS/IPW Weight Diagnostics (if applicable)
   # ============================================================================
 
-  if (length(x$confounders) > 0 && !is.null(x$weight_diagnostics)) {
-    cat("2. WEIGHT DIAGNOSTICS (GPS/IPW)\n")
-    cat("-------------------------------\n")
+  if (!is.null(x$weight_diagnostics) && length(x$weight_diagnostics) > 0L) {
+    cat("2. WEIGHT DIAGNOSTICS\n")
+    cat("---------------------\n")
 
     diag_df <- data.frame(
       Construct = names(x$weight_diagnostics),
@@ -505,7 +540,9 @@ check_fssm <- function(x) {
         if (!is.null(d$r_squared)) round(d$r_squared, 3) else NA
       }),
       Weight_CV = sapply(x$weight_diagnostics, function(d) {
-        if (!is.null(d$weight_stats$cv)) round(d$weight_stats$cv, 3) else NA
+        if (!is.null(d$weight_stats$cv)) round(d$weight_stats$cv, 3)
+        else if (!is.null(d$weight_cv)) round(d$weight_cv, 3)
+        else NA
       }),
       stringsAsFactors = FALSE
     )
@@ -525,6 +562,35 @@ check_fssm <- function(x) {
       cat("\n  [OK] All ESS ratios > 0.5\n")
     }
     cat("\n")
+
+    has_survey <- any(vapply(
+      x$weight_diagnostics,
+      function(d) isTRUE(d$method %in% c("raking", "poststrat")),
+      logical(1)
+    ))
+    if (has_survey) {
+      cat("2a. SURVEY WEIGHT DIAGNOSTICS\n")
+      cat("-----------------------------\n")
+      survey_df <- data.frame(
+        Construct = names(x$weight_diagnostics),
+        Method = vapply(x$weight_diagnostics, function(d) d$method %||% NA_character_,
+                        character(1)),
+        Design_Effect = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$design_effect)) round(d$design_effect, 3) else NA_real_
+        }, numeric(1)),
+        Max_Margin_Diff = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$max_margin_diff) && is.finite(d$max_margin_diff))
+            round(d$max_margin_diff, 4)
+          else NA_real_
+        }, numeric(1)),
+        Margins = vapply(x$weight_diagnostics, function(d) {
+          paste(d$margin_names %||% character(0), collapse = "; ")
+        }, character(1)),
+        stringsAsFactors = FALSE
+      )
+      print(survey_df, row.names = FALSE)
+      cat("\n  Note: POP estimand describes weighted population averages, not causal effects.\n\n")
+    }
 
     # ============================================================================
     # 2b. Covariate Balance (cobalt-based, balance methods only)

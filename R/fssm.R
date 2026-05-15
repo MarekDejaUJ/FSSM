@@ -17,11 +17,18 @@
 #' @param nca_rep Integer. Number of permutations for NCA. Default 10000.
 #' @param method Character. The causal-weighting method to use. One of `"gps"`
 #'   (default), `"binary"`, `"ipw"`, `"sipw"`, `"overlap"`, `"matching"`,
-#'   `"ebal"`, `"cbps"`, or `"none"`. See [compute_fssm_weights()] for the full
+#'   `"ebal"`, `"cbps"`, `"raking"`, `"poststrat"`, or `"none"`.
+#'   See [compute_fssm_weights()] for the full
 #'   method-to-estimand mapping. This argument supersedes the older `weighting`
 #'   argument; passing both produces an error.
 #' @param estimand Optional character. Only consulted for `method = "ebal"`,
 #'   where it must be `"ATE"` (default) or `"ATT"`.
+#' @param population_margins Optional list used by `method = "raking"` or
+#'   `"poststrat"`. It must contain `sample` formulas and matching
+#'   `population` data frames with known counts or proportions.
+#' @param base_weights Optional numeric vector of base/sampling weights. For
+#'   survey methods these are the starting design weights; for WeightIt-backed
+#'   methods they are passed as sampling weights.
 #' @param weighting `r lifecycle::badge("deprecated")` Character. Either
 #'   `"gps"` (default) or `"binary"`. Retained for backward compatibility; new
 #'   code should pass `method` instead. When supplied, `weighting` is mapped to
@@ -48,8 +55,11 @@ fssm <- function(input,
                  confounders = NULL,
                  nca_rep = 10000,
                  method = c("gps", "binary", "ipw", "sipw", "overlap",
-                            "matching", "ebal", "cbps", "none"),
+                            "matching", "ebal", "cbps", "raking",
+                            "poststrat", "none"),
                  estimand = NULL,
+                 population_margins = NULL,
+                 base_weights = NULL,
                  weighting = NULL,
                  alpha_threshold = 0.85,
                  epsilon_threshold = 0.05,
@@ -85,6 +95,13 @@ fssm <- function(input,
     method <- weighting
   } else {
     method <- match.arg(method)
+  }
+
+  if (method %in% c("raking", "poststrat") && is.null(population_margins)) {
+    stop(
+      "method='", method, "' requires population_margins. See ?fssm for format.",
+      call. = FALSE
+    )
   }
 
   # ========================================
@@ -449,6 +466,16 @@ fssm <- function(input,
   # The baseline (pls_res, nca_stats, bottleneck_levels) is now cIPMA-identical
 
   n <- nrow(lv_df)
+  if (!is.null(base_weights)) {
+    if (!is.numeric(base_weights) || length(base_weights) != n ||
+        any(!is.finite(base_weights)) || any(base_weights < 0)) {
+      stop(
+        "`base_weights` must be a finite, non-negative numeric vector of length ",
+        n, ".",
+        call. = FALSE
+      )
+    }
+  }
 
   # Determine confounders
   # If confounders = NULL, use uniform weights (no GPS adjustment)
@@ -514,7 +541,8 @@ fssm <- function(input,
     # When no confounders are supplied (or method = "none") the dispatcher
     # returns uniform weights with estimand = NA.
     # ------------------------------------------------------------------------
-    use_method <- if (length(confounders) == 0L) "none" else method
+    use_method <- if (length(confounders) == 0L &&
+                      !method %in% c("raking", "poststrat")) "none" else method
 
     wt_result <- compute_fssm_weights(
       X_star      = lv_df[[pred]],
@@ -524,7 +552,9 @@ fssm <- function(input,
       confounders = if (length(confounders) > 0L) confounders else NULL,
       method      = use_method,
       estimand    = estimand,
-      trim        = c(0.01, 0.99)
+      trim        = c(0.01, 0.99),
+      population_margins = population_margins,
+      base_weights = base_weights
     )
 
     weights_list[[pred]] <- wt_result$weights
@@ -605,6 +635,8 @@ fssm <- function(input,
     metadata = metadata,
     scales = scales,
     confounders = confounders,
+    population_margins = population_margins,
+    base_weights = base_weights,
     predictors = predictors,
     target_construct = target_construct,
     boot_model = if (inherits(input, "boot_seminr_model")) input else NULL,

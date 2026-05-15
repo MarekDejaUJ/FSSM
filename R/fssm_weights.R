@@ -26,9 +26,12 @@
 #                                     estimand: "ATE" or "ATT")
 #   "cbps"     -> Covariate balancing propensity score (WeightIt: method="cbps")
 #
+# Phase 4 (survey):
+#   "raking"   -> Population raking weights (POP estimand)
+#   "poststrat" -> Post-stratification weights (POP estimand)
+#
 # Methods reserved for later phases (will be stopped with informative error):
-#   "raking", "poststrat"   -- Phase 3
-#   "aipw"                  -- Phase 4
+#   "aipw"                  -- Phase 5
 # ==============================================================================
 
 
@@ -61,17 +64,23 @@
 #'     \item `"matching"` — Matching weights via WeightIt (ATT).
 #'     \item `"ebal"` — Entropy balancing via WeightIt (ATE or ATT, see `estimand`).
 #'     \item `"cbps"` — Covariate balancing propensity score via WeightIt (ATE).
+#'     \item `"raking"` — Survey raking to known population margins (POP).
+#'     \item `"poststrat"` — Post-stratification to known population strata (POP).
 #'   }
-#'   Phase 3 will add `"raking"`, `"poststrat"`; Phase 4 will add `"aipw"`.
+#'   Phase 5 will add `"aipw"`.
 #' @param estimand Optional character. Only consulted for `method = "ebal"`,
 #'   where it must be `"ATE"` (default) or `"ATT"`. Ignored otherwise.
 #' @param trim Numeric vector of length 2 (lower, upper quantiles) used to
 #'   winsorise the raw weights. Default `c(0.01, 0.99)`.
 #' @param stabilize Logical. Reserved for finer control of WeightIt's
 #'   stabilisation behaviour (currently inferred from `method`).
-#' @param outcome_model Reserved for Phase 4 (`"aipw"`). Ignored otherwise.
-#' @param population_margins Reserved for Phase 3 (`"raking"`, `"poststrat"`).
-#'   Ignored otherwise.
+#' @param outcome_model Reserved for Phase 5 (`"aipw"`). Ignored otherwise.
+#' @param population_margins Population margin specification for `method =
+#'   "raking"` or `"poststrat"`. Must be a list with `sample` formulas and
+#'   matching `population` data frames.
+#' @param base_weights Optional numeric vector of sampling/base weights. For
+#'   WeightIt-backed methods these are passed as sampling weights; for survey
+#'   methods they define the starting design weights.
 #'
 #' @return A list with the following components (the FSSM weight-provider
 #'   contract):
@@ -136,7 +145,8 @@ compute_fssm_weights <- function(X_star,
                                  trim = c(0.01, 0.99),
                                  stabilize = FALSE,
                                  outcome_model = NULL,
-                                 population_margins = NULL) {
+                                 population_margins = NULL,
+                                 base_weights = NULL) {
 
   cl <- match.call()
   method <- match.arg(method)
@@ -151,17 +161,30 @@ compute_fssm_weights <- function(X_star,
   if (nrow(data) != n) {
     stop("compute_fssm_weights(): nrow(data) != length(X_star).", call. = FALSE)
   }
+  if (!is.null(base_weights)) {
+    if (!is.numeric(base_weights) || length(base_weights) != n) {
+      stop("compute_fssm_weights(): `base_weights` must be a numeric vector with length `length(X_star)`.",
+           call. = FALSE)
+    }
+    if (any(!is.finite(base_weights)) || any(base_weights < 0)) {
+      stop("compute_fssm_weights(): `base_weights` must be finite and non-negative.",
+           call. = FALSE)
+    }
+  }
 
   # ----------------------------------------------------------------------------
   # NULL / empty confounders -> uniform short-circuit
   # ----------------------------------------------------------------------------
-  if (is.null(confounders) || length(confounders) == 0L) {
+  survey_methods <- c("raking", "poststrat")
+  if (!method %in% survey_methods &&
+      (is.null(confounders) || length(confounders) == 0L)) {
     res <- .weights_uniform(n,
       note = "No confounders supplied; uniform weights returned.")
     res$call <- cl
     return(res)
   }
 
+  confounders <- if (is.null(confounders)) character(0) else confounders
   missing_cols <- setdiff(confounders, names(data))
   if (length(missing_cols) > 0L) {
     stop(
@@ -171,7 +194,11 @@ compute_fssm_weights <- function(X_star,
     )
   }
 
-  confounder_df <- data[, confounders, drop = FALSE]
+  confounder_df <- if (length(confounders) > 0L) {
+    data[, confounders, drop = FALSE]
+  } else {
+    data.frame(row.names = seq_len(n))
+  }
 
   # ----------------------------------------------------------------------------
   # Phase 1 dispatch
@@ -221,21 +248,27 @@ compute_fssm_weights <- function(X_star,
         confounder_df   = confounder_df,
         method          = method,
         estimand        = estimand,
-        trim_quantiles  = trim
+        trim_quantiles  = trim,
+        base_weights    = base_weights
       )
     }),
 
-    # ------------------------------------------------------------------------
-    # Phase 3+: not yet implemented
-    # ------------------------------------------------------------------------
-    "raking"   = ,
-    "poststrat" = stop(
-      "Method '", method, "' is reserved for Phase 3 of the CE branch ",
-      "and is not yet available.",
-      call. = FALSE
+    "raking" = .weights_raking(
+      data               = data,
+      population_margins = population_margins,
+      base_weights       = base_weights,
+      trim_quantiles     = trim
     ),
+
+    "poststrat" = .weights_poststrat(
+      data               = data,
+      population_margins = population_margins,
+      base_weights       = base_weights,
+      trim_quantiles     = trim
+    ),
+
     "aipw" = stop(
-      "Method 'aipw' is reserved for Phase 4 of the CE branch and is ",
+      "Method 'aipw' is reserved for Phase 5 of the CE branch and is ",
       "not yet available.",
       call. = FALSE
     )

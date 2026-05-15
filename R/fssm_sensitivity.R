@@ -88,7 +88,8 @@ plot_sensitivity <- function(sensitivity_result) {
     X_star <- x$data_rescaled[[pred]]
     Y_star <- x$data_rescaled[[x$target_construct]]
     membership <- calculate_membership(X_star, Y_star, T_X = T_X, T_Y = T_Y)
-    method <- if (length(x$confounders) == 0L) "none" else x$method
+    method <- if (length(x$confounders) == 0L &&
+                  !x$method %in% c("raking", "poststrat")) "none" else x$method
     weights <- tryCatch(
       compute_fssm_weights(
         X_star = X_star,
@@ -98,7 +99,9 @@ plot_sensitivity <- function(sensitivity_result) {
         confounders = if (length(x$confounders) > 0L) x$confounders else NULL,
         method = method,
         estimand = x$estimand,
-        trim = c(0.01, 0.99)
+        trim = c(0.01, 0.99),
+        population_margins = x$population_margins,
+        base_weights = x$base_weights
       )$weights,
       error = function(e) rep(1 / length(X_star), length(X_star))
     )

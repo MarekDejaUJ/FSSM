@@ -13,8 +13,10 @@ fssm(
   confounders = NULL,
   nca_rep = 10000,
   method = c("gps", "binary", "ipw", "sipw", "overlap", "matching", "ebal", "cbps",
-    "none"),
+    "raking", "poststrat", "none"),
   estimand = NULL,
+  population_margins = NULL,
+  base_weights = NULL,
   weighting = NULL,
   alpha_threshold = 0.85,
   epsilon_threshold = 0.05,
@@ -40,12 +42,21 @@ fssm(
 
 \item{method}{Character. The causal-weighting method to use. One of \code{"gps"}
 (default), \code{"binary"}, \code{"ipw"}, \code{"sipw"}, \code{"overlap"}, \code{"matching"},
-\code{"ebal"}, \code{"cbps"}, or \code{"none"}. See \code{\link[=compute_fssm_weights]{compute_fssm_weights()}} for the full
+\code{"ebal"}, \code{"cbps"}, \code{"raking"}, \code{"poststrat"}, or \code{"none"}.
+See \code{\link[=compute_fssm_weights]{compute_fssm_weights()}} for the full
 method-to-estimand mapping. This argument supersedes the older \code{weighting}
 argument; passing both produces an error.}
 
 \item{estimand}{Optional character. Only consulted for \code{method = "ebal"},
 where it must be \code{"ATE"} (default) or \code{"ATT"}.}
+
+\item{population_margins}{Optional list used by \code{method = "raking"} or
+\code{"poststrat"}. It must contain \code{sample} formulas and matching
+\code{population} data frames with known counts or proportions.}
+
+\item{base_weights}{Optional numeric vector of base/sampling weights. For
+survey methods these are the starting design weights; for WeightIt-backed
+methods they are passed as sampling weights.}
 
 \item{weighting}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} Character. Either
 \code{"gps"} (default) or \code{"binary"}. Retained for backward compatibility; new

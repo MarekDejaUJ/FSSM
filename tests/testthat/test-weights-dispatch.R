@@ -8,7 +8,7 @@
 #   - method = "binary"/"ipw" match legacy calculate_binary_weights() byte-for-byte
 #   - NULL or empty confounders -> uniform regardless of method
 #   - Missing columns -> informative error
-#   - Phase 2+ methods stopped with informative error
+#   - later-phase methods stopped with informative error
 # ==============================================================================
 
 test_that("dispatcher returns the contract shape for method = 'none'", {
@@ -140,23 +140,14 @@ test_that("gps method requires non-NULL mu_S", {
   )
 })
 
-test_that("Phase 3+ methods are still gated with informative errors", {
+test_that("AIPW is still gated with an informative error", {
   fx <- .toy_weights_fixture()
-  for (m in c("raking", "poststrat")) {
-    expect_error(
-      compute_fssm_weights(
-        X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
-        data = fx$dat, confounders = "Z1", method = m
-      ),
-      "Phase 3"
-    )
-  }
   expect_error(
     compute_fssm_weights(
       X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
       data = fx$dat, confounders = "Z1", method = "aipw"
     ),
-    "Phase 4"
+    "Phase 5"
   )
 })
 

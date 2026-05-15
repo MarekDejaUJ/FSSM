@@ -326,6 +326,7 @@
                               method,
                               estimand = NULL,
                               trim_quantiles = c(0.01, 0.99),
+                              base_weights = NULL,
                               min_complete = 10L) {
 
   n <- length(X_star)
@@ -395,14 +396,19 @@
     paste(".T_bin ~", paste(conf_names, collapse = " + "))
   )
 
-  W <- tryCatch(
-    WeightIt::weightit(
+  weightit_args <- list(
       fml,
       data      = mf_c,
       method    = spec$wi_method,
       estimand  = spec$wi_estimand,
       stabilize = isTRUE(spec$stabilize)
-    ),
+  )
+  if (!is.null(base_weights)) {
+    weightit_args$s.weights <- base_weights[complete_idx]
+  }
+
+  W <- tryCatch(
+    do.call(WeightIt::weightit, weightit_args),
     error = function(e) {
       warning(
         "WeightIt fit failed for method = '", method, "': ", conditionMessage(e),
@@ -455,7 +461,8 @@
     n_treated     = n_treated,
     n_control     = n_control,
     p_treated     = mean(T_bin == 1L, na.rm = TRUE),
-    trim_quantiles = trim_quantiles
+    trim_quantiles = trim_quantiles,
+    has_base_weights = !is.null(base_weights)
   )
 
   bal <- .balance_diagnostics(W, fml, mf_c)
@@ -475,6 +482,333 @@
     diagnostics = diag,
     call        = NULL
   )
+}
+
+
+# ------------------------------------------------------------------------------
+# Survey weighting: raking and post-stratification
+# ------------------------------------------------------------------------------
+
+#' Survey raking weight provider
+#'
+#' @param data Data frame with variables used in the population margins.
+#' @param population_margins List with `sample` formulas and matching
+#'   `population` data frames.
+#' @param base_weights Optional numeric vector of base weights.
+#' @param trim_quantiles Numeric vector of length 2 for winsorisation.
+#'
+#' @return A list following the FSSM weight-provider contract.
+#' @keywords internal
+#' @noRd
+.weights_raking <- function(data,
+                            population_margins,
+                            base_weights = NULL,
+                            trim_quantiles = c(0.01, 0.99)) {
+  spec <- .validate_population_margins(population_margins, "raking", data)
+  n <- nrow(data)
+
+  if (!requireNamespace("survey", quietly = TRUE)) {
+    stop(
+      "Method 'raking' requires the 'survey' package. ",
+      "Install it with: install.packages('survey')",
+      call. = FALSE
+    )
+  }
+
+  base_w <- .base_weights(n, base_weights)
+  design_data <- data
+  design_data$.fssm_base_weight <- base_w
+  design <- survey::svydesign(
+    ids = stats::as.formula("~1"),
+    data = design_data,
+    weights = stats::as.formula("~.fssm_base_weight")
+  )
+
+  raked <- tryCatch(
+    survey::rake(
+      design = design,
+      sample.margins = spec$sample,
+      population.margins = spec$population,
+      control = list(maxit = 50, epsilon = 1e-07)
+    ),
+    error = function(e) {
+      warning(
+        "Survey raking failed: ", conditionMessage(e),
+        ". Falling back to uniform weights.",
+        call. = FALSE
+      )
+      NULL
+    }
+  )
+
+  if (is.null(raked)) {
+    return(.weights_uniform(n, "Fallback uniform weights: survey raking failed."))
+  }
+
+  raw_w <- as.numeric(stats::weights(raked, type = "sampling"))
+  w <- .trim_weights(raw_w, trim_quantiles)
+  margin_balance <- .margin_balance(data, w, spec)
+  diag <- .survey_diagnostics(
+    weights = w,
+    base_weights = base_w,
+    method = "raking",
+    margin_names = spec$margin_names,
+    margin_balance = margin_balance
+  )
+
+  list(
+    weights = w,
+    method = "raking",
+    estimand = "POP",
+    propensity = NULL,
+    diagnostics = diag,
+    call = NULL
+  )
+}
+
+#' Post-stratification weight provider
+#'
+#' @param data Data frame with variables used in the population strata.
+#' @param population_margins List with `sample` formula and `population` data frame.
+#' @param base_weights Optional numeric vector of base weights.
+#' @param trim_quantiles Numeric vector of length 2 for winsorisation.
+#'
+#' @return A list following the FSSM weight-provider contract.
+#' @keywords internal
+#' @noRd
+.weights_poststrat <- function(data,
+                               population_margins,
+                               base_weights = NULL,
+                               trim_quantiles = c(0.01, 0.99)) {
+  spec <- .validate_population_margins(population_margins, "poststrat", data)
+  n <- nrow(data)
+  if (length(spec$sample) > 1L) {
+    warning(
+      "method = 'poststrat' uses the first `population_margins$sample` formula as the stratum definition.",
+      call. = FALSE
+    )
+  }
+
+  vars <- all.vars(spec$sample[[1L]])
+  pop <- spec$population[[1L]]
+  base_w <- .base_weights(n, base_weights)
+  sample_key <- .stratum_key(data[, vars, drop = FALSE])
+  pop_key <- .stratum_key(pop[, vars, drop = FALSE])
+
+  sample_totals <- tapply(base_w, sample_key, sum, na.rm = TRUE)
+  sample_prop <- sample_totals / sum(sample_totals, na.rm = TRUE)
+  pop_prop <- stats::setNames(pop$Freq / sum(pop$Freq, na.rm = TRUE), pop_key)
+
+  missing_sample <- setdiff(names(pop_prop), names(sample_prop))
+  if (length(missing_sample) > 0L) {
+    warning(
+      "Post-stratification population strata absent from sample: ",
+      paste(missing_sample, collapse = ", "),
+      ". They cannot receive sample weight.",
+      call. = FALSE
+    )
+  }
+
+  ratio <- pop_prop[names(sample_prop)] / sample_prop
+  names(ratio) <- names(sample_prop)
+  ratio[!is.finite(ratio)] <- 1
+  missing_pop <- setdiff(unique(sample_key), names(pop_prop))
+  if (length(missing_pop) > 0L) {
+    warning(
+      "Sample strata missing from population margins: ",
+      paste(missing_pop, collapse = ", "),
+      ". Retaining base weights for those cases.",
+      call. = FALSE
+    )
+  }
+
+  adj <- ratio[sample_key]
+  adj[!is.finite(adj)] <- 1
+  raw_w <- base_w * adj
+  w <- .trim_weights(raw_w, trim_quantiles)
+  margin_balance <- .margin_balance(data, w, spec[ c("sample", "population", "margin_names") ])
+  diag <- .survey_diagnostics(
+    weights = w,
+    base_weights = base_w,
+    method = "poststrat",
+    margin_names = spec$margin_names[1L],
+    margin_balance = margin_balance
+  )
+  diag$strata <- vars
+  diag$n_population_strata_absent_from_sample <- length(missing_sample)
+
+  list(
+    weights = w,
+    method = "poststrat",
+    estimand = "POP",
+    propensity = NULL,
+    diagnostics = diag,
+    call = NULL
+  )
+}
+
+#' @keywords internal
+#' @noRd
+.validate_population_margins <- function(population_margins, method, data) {
+  if (is.null(population_margins)) {
+    stop(
+      "method='", method, "' requires population_margins. See ?fssm for format.",
+      call. = FALSE
+    )
+  }
+  if (!is.list(population_margins) ||
+      is.null(population_margins$sample) ||
+      is.null(population_margins$population)) {
+    stop(
+      "`population_margins` must be a list with `sample` and `population` components.",
+      call. = FALSE
+    )
+  }
+
+  sample_margins <- population_margins$sample
+  if (inherits(sample_margins, "formula")) sample_margins <- list(sample_margins)
+  if (!is.list(sample_margins) ||
+      !all(vapply(sample_margins, inherits, logical(1), what = "formula"))) {
+    stop("`population_margins$sample` must be a formula or list of formulas.",
+         call. = FALSE)
+  }
+
+  population <- population_margins$population
+  if (is.data.frame(population)) population <- list(population)
+  if (!is.list(population) || length(population) != length(sample_margins)) {
+    stop(
+      "`population_margins$population` must provide one data frame per sample margin.",
+      call. = FALSE
+    )
+  }
+
+  population <- Map(function(pop, fml) {
+    vars <- all.vars(fml)
+    missing_vars <- setdiff(vars, names(data))
+    if (length(missing_vars) > 0L) {
+      stop(
+        "`population_margins` variables not found in `data`: ",
+        paste(missing_vars, collapse = ", "),
+        call. = FALSE
+      )
+    }
+    .standardize_population_margin(pop, vars)
+  }, population, sample_margins)
+
+  list(
+    sample = sample_margins,
+    population = population,
+    margin_names = vapply(sample_margins, function(fml) {
+      paste(all.vars(fml), collapse = ":")
+    }, character(1))
+  )
+}
+
+#' @keywords internal
+#' @noRd
+.standardize_population_margin <- function(pop, vars) {
+  if (!is.data.frame(pop)) {
+    stop("Each population margin must be a data frame.", call. = FALSE)
+  }
+  missing_vars <- setdiff(vars, names(pop))
+  if (length(missing_vars) > 0L) {
+    stop(
+      "Population margin data frame missing variable(s): ",
+      paste(missing_vars, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  count_candidates <- c("Freq", "freq", "N", "n", "count", "Count",
+                        "population", "Population", "prop", "proportion",
+                        "Proportion")
+  count_col <- count_candidates[count_candidates %in% names(pop)][1L]
+  if (is.na(count_col)) {
+    numeric_cols <- names(pop)[vapply(pop, is.numeric, logical(1))]
+    numeric_cols <- setdiff(numeric_cols, vars)
+    count_col <- numeric_cols[1L]
+  }
+  if (is.na(count_col) || is.null(count_col)) {
+    stop(
+      "Population margin data frames must include a numeric count/proportion column such as `Freq`.",
+      call. = FALSE
+    )
+  }
+
+  out <- pop[, c(vars, count_col), drop = FALSE]
+  names(out)[ncol(out)] <- "Freq"
+  out$Freq <- as.numeric(out$Freq)
+  if (any(!is.finite(out$Freq)) || any(out$Freq < 0)) {
+    stop("Population margin frequencies/proportions must be finite and non-negative.",
+         call. = FALSE)
+  }
+  out
+}
+
+#' @keywords internal
+#' @noRd
+.base_weights <- function(n, base_weights = NULL) {
+  if (is.null(base_weights)) return(rep(1, n))
+  if (!is.numeric(base_weights) || length(base_weights) != n ||
+      any(!is.finite(base_weights)) || any(base_weights < 0) ||
+      sum(base_weights) <= 0) {
+    stop("`base_weights` must be a finite, non-negative numeric vector with positive sum.",
+         call. = FALSE)
+  }
+  base_weights
+}
+
+#' @keywords internal
+#' @noRd
+.stratum_key <- function(df) {
+  if (ncol(df) == 1L) return(as.character(df[[1L]]))
+  apply(df, 1L, paste, collapse = " | ")
+}
+
+#' @keywords internal
+#' @noRd
+.margin_balance <- function(data, weights, spec) {
+  rows <- list()
+  for (i in seq_along(spec$sample)) {
+    vars <- all.vars(spec$sample[[i]])
+    pop <- spec$population[[i]]
+    sample_key <- .stratum_key(data[, vars, drop = FALSE])
+    pop_key <- .stratum_key(pop[, vars, drop = FALSE])
+    sample_prop <- tapply(weights, sample_key, sum, na.rm = TRUE)
+    sample_prop <- sample_prop / sum(sample_prop, na.rm = TRUE)
+    pop_prop <- stats::setNames(pop$Freq / sum(pop$Freq, na.rm = TRUE), pop_key)
+    keys <- union(names(sample_prop), names(pop_prop))
+    rows[[length(rows) + 1L]] <- data.frame(
+      margin = spec$margin_names[[i]],
+      level = keys,
+      weighted_prop = as.numeric(sample_prop[keys]),
+      population_prop = as.numeric(pop_prop[keys]),
+      diff = as.numeric(sample_prop[keys]) - as.numeric(pop_prop[keys]),
+      stringsAsFactors = FALSE
+    )
+  }
+  out <- do.call(rbind, rows)
+  rownames(out) <- NULL
+  out
+}
+
+#' @keywords internal
+#' @noRd
+.survey_diagnostics <- function(weights,
+                                base_weights,
+                                method,
+                                margin_names,
+                                margin_balance) {
+  diag <- .augment_common_diagnostics(weights, diag = list(
+    method = method,
+    margin_names = margin_names,
+    n_margins = length(margin_names),
+    design_effect = length(weights) / (1 / sum(weights^2)),
+    base_weight_cv = stats::sd(base_weights) / mean(base_weights),
+    margin_balance = margin_balance,
+    max_margin_diff = max(abs(margin_balance$diff), na.rm = TRUE)
+  ))
+  diag
 }
 
 
