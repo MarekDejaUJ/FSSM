@@ -140,15 +140,16 @@ test_that("gps method requires non-NULL mu_S", {
   )
 })
 
-test_that("AIPW is still gated with an informative error", {
+test_that("method = 'aipw' returns propensity component for augmented claims", {
   fx <- .toy_weights_fixture()
-  expect_error(
-    compute_fssm_weights(
-      X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
-      data = fx$dat, confounders = "Z1", method = "aipw"
-    ),
-    "Phase 5"
+  w <- compute_fssm_weights(
+    X_star = fx$X, mu_S = fx$mu_S, T_X = fx$T_X,
+    data = fx$dat, confounders = c("Z1", "Z2"), method = "aipw"
   )
+  expect_identical(w$method, "aipw")
+  expect_identical(w$estimand, "ATE")
+  expect_length(w$propensity, fx$n)
+  expect_equal(sum(w$weights), 1, tolerance = 1e-12)
 })
 
 test_that("diagnostics include common method-agnostic fields", {

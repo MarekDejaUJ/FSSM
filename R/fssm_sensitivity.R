@@ -89,8 +89,8 @@ plot_sensitivity <- function(sensitivity_result) {
     Y_star <- x$data_rescaled[[x$target_construct]]
     membership <- calculate_membership(X_star, Y_star, T_X = T_X, T_Y = T_Y)
     method <- if (length(x$confounders) == 0L &&
-                  !x$method %in% c("raking", "poststrat")) "none" else x$method
-    weights <- tryCatch(
+                  !x$method %in% c("raking", "poststrat", "aipw")) "none" else x$method
+    wt <- tryCatch(
       compute_fssm_weights(
         X_star = X_star,
         mu_S = membership$mu_S,
@@ -102,17 +102,42 @@ plot_sensitivity <- function(sensitivity_result) {
         trim = c(0.01, 0.99),
         population_margins = x$population_margins,
         base_weights = x$base_weights
-      )$weights,
-      error = function(e) rep(1 / length(X_star), length(X_star))
+      ),
+      error = function(e) list(weights = rep(1 / length(X_star), length(X_star)),
+                               method = "none", propensity = NULL)
     )
-    claims <- calculate_all_claims(
-      membership = membership,
-      X_star = X_star,
-      Y_star = Y_star,
-      T_X = T_X,
-      T_Y = T_Y,
-      weights = weights
-    )
+    claims <- if (identical(x$method, "aipw") && identical(wt$method, "aipw")) {
+      T_i <- as.integer(X_star >= T_X)
+      om <- .fit_aipw_claim_models(
+        membership = membership,
+        T_i = T_i,
+        data = as.data.frame(x$raw_data),
+        confounders = x$confounders,
+        outcome_model = .select_outcome_model(x$outcome_model, pred),
+        weights = x$base_weights
+      )
+      calculate_aipw_claims(
+        membership = membership,
+        X_star = X_star,
+        mu_Y = membership$mu_Y,
+        T_i = T_i,
+        propensity = wt$propensity,
+        outcome_models = om,
+        Y_star = Y_star,
+        T_X = T_X,
+        T_Y = T_Y,
+        weights = wt$weights
+      )
+    } else {
+      calculate_all_claims(
+        membership = membership,
+        X_star = X_star,
+        Y_star = Y_star,
+        T_X = T_X,
+        T_Y = T_Y,
+        weights = wt$weights
+      )
+    }
     out[[pred]] <- claims$fuzzy
   }
   out

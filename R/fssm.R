@@ -29,6 +29,9 @@
 #' @param base_weights Optional numeric vector of base/sampling weights. For
 #'   survey methods these are the starting design weights; for WeightIt-backed
 #'   methods they are passed as sampling weights.
+#' @param outcome_model Optional outcome-model override for `method = "aipw"`.
+#'   May be `NULL` for the default GLM, a one-sided formula, fitted model, or
+#'   named list keyed by predictor.
 #' @param weighting `r lifecycle::badge("deprecated")` Character. Either
 #'   `"gps"` (default) or `"binary"`. Retained for backward compatibility; new
 #'   code should pass `method` instead. When supplied, `weighting` is mapped to
@@ -56,10 +59,11 @@ fssm <- function(input,
                  nca_rep = 10000,
                  method = c("gps", "binary", "ipw", "sipw", "overlap",
                             "matching", "ebal", "cbps", "raking",
-                            "poststrat", "none"),
+                            "poststrat", "aipw", "none"),
                  estimand = NULL,
                  population_margins = NULL,
                  base_weights = NULL,
+                 outcome_model = NULL,
                  weighting = NULL,
                  alpha_threshold = 0.85,
                  epsilon_threshold = 0.05,
@@ -476,6 +480,19 @@ fssm <- function(input,
       )
     }
   }
+  if (identical(method, "aipw") && is.list(outcome_model) &&
+      !inherits(outcome_model, "formula") &&
+      !inherits(outcome_model, c("lm", "glm")) &&
+      !all(c("m0", "m1") %in% names(outcome_model))) {
+    missing_models <- setdiff(predictors, names(outcome_model))
+    if (length(missing_models) > 0L) {
+      stop(
+        "`outcome_model` named lists for method='aipw' must include every predictor: ",
+        paste(missing_models, collapse = ", "),
+        call. = FALSE
+      )
+    }
+  }
 
   # Determine confounders
   # If confounders = NULL, use uniform weights (no GPS adjustment)
@@ -510,6 +527,8 @@ fssm <- function(input,
   weight_results <- list()
   weight_diagnostics <- list()
   propensity_scores <- list()
+  outcome_models <- list()
+  outcome_diagnostics <- list()
   weight_estimands <- character(0)
 
   # Data frame passed to compute_fssm_weights(): supply confounder columns plus
@@ -542,7 +561,7 @@ fssm <- function(input,
     # returns uniform weights with estimand = NA.
     # ------------------------------------------------------------------------
     use_method <- if (length(confounders) == 0L &&
-                      !method %in% c("raking", "poststrat")) "none" else method
+                      !method %in% c("raking", "poststrat", "aipw")) "none" else method
 
     wt_result <- compute_fssm_weights(
       X_star      = lv_df[[pred]],
@@ -564,15 +583,41 @@ fssm <- function(input,
       wt_result$diagnostics$propensity_scores %||% NULL
     weight_estimands <- c(weight_estimands, wt_result$estimand)
 
-    # Calculate all four causal claims
-    claims_list[[pred]] <- calculate_all_claims(
-      membership = membership,
-      X_star = lv_df[[pred]],
-      Y_star = lv_df[[target_construct]],
-      T_X = T_X,
-      T_Y = target_level,
-      weights = weights_list[[pred]]
-    )
+    if (identical(method, "aipw") && identical(wt_result$method, "aipw")) {
+      T_i <- as.integer(lv_df[[pred]] >= T_X)
+      model_spec <- .select_outcome_model(outcome_model, pred)
+      om <- .fit_aipw_claim_models(
+        membership = membership,
+        T_i = T_i,
+        data = weight_data,
+        confounders = confounders,
+        outcome_model = model_spec,
+        weights = base_weights
+      )
+      outcome_models[[pred]] <- om
+      claims_list[[pred]] <- calculate_aipw_claims(
+        membership = membership,
+        X_star = lv_df[[pred]],
+        mu_Y = membership$mu_Y,
+        T_i = T_i,
+        propensity = wt_result$propensity,
+        outcome_models = om,
+        Y_star = lv_df[[target_construct]],
+        T_X = T_X,
+        T_Y = target_level,
+        weights = weights_list[[pred]]
+      )
+      outcome_diagnostics[[pred]] <- claims_list[[pred]]$outcome_diagnostics
+    } else {
+      claims_list[[pred]] <- calculate_all_claims(
+        membership = membership,
+        X_star = lv_df[[pred]],
+        Y_star = lv_df[[target_construct]],
+        T_X = T_X,
+        T_Y = target_level,
+        weights = weights_list[[pred]]
+      )
+    }
   }
 
   # ----------------------------------------------------------------------------
@@ -619,6 +664,8 @@ fssm <- function(input,
     weights = weights_list,
     weight_results = weight_results,
     weight_diagnostics = weight_diagnostics,
+    outcome_models = outcome_models,
+    outcome_diagnostics = outcome_diagnostics,
     propensity_scores = propensity_scores,
     weighting_method = method,        # legacy slot; now mirrors `method`
     method = method,                  # new canonical slot (CE branch)
@@ -637,6 +684,7 @@ fssm <- function(input,
     confounders = confounders,
     population_margins = population_margins,
     base_weights = base_weights,
+    outcome_model = outcome_model,
     predictors = predictors,
     target_construct = target_construct,
     boot_model = if (inherits(input, "boot_seminr_model")) input else NULL,
@@ -644,7 +692,11 @@ fssm <- function(input,
     call = match.call()
   )
 
-  output$se <- .analytic_se_fssm(output)
+  output$se <- if (identical(method, "aipw")) {
+    .aipw_se_fssm(output)
+  } else {
+    .analytic_se_fssm(output)
+  }
 
   class(output) <- "fssm"
   output

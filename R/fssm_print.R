@@ -36,6 +36,9 @@
   est <- if (is.null(x$estimand)) NA_character_ else x$estimand
   if (is.na(est)) return("NA (associational, uniform weights)")
   method <- x$method %||% x$weighting_method %||% ""
+  if (identical(method, "aipw") && identical(est, "ATE")) {
+    return("ATE (doubly robust)")
+  }
   if (identical(est, "POP") && method %in% c("raking", "poststrat")) {
     margins <- .fssm_margin_names(x)
     target <- if (identical(method, "raking")) "raked to" else "post-stratified by"
@@ -590,6 +593,30 @@ check_fssm <- function(x) {
       )
       print(survey_df, row.names = FALSE)
       cat("\n  Note: POP estimand describes weighted population averages, not causal effects.\n\n")
+    }
+
+    has_aipw <- !is.null(x$outcome_diagnostics) &&
+      length(x$outcome_diagnostics) > 0L
+    if (has_aipw) {
+      cat("2c. OUTCOME MODEL DIAGNOSTICS (AIPW)\n")
+      cat("------------------------------------\n")
+      aipw_df <- do.call(rbind, lapply(names(x$outcome_diagnostics), function(pred) {
+        d <- x$outcome_diagnostics[[pred]]
+        data.frame(
+          Construct = pred,
+          Outcome = d$outcome,
+          R2_m0 = round(d$r2_m0, 3),
+          R2_m1 = round(d$r2_m1, 3),
+          stringsAsFactors = FALSE
+        )
+      }))
+      rownames(aipw_df) <- NULL
+      print(aipw_df, row.names = FALSE)
+      low_fit <- aipw_df$R2_m0 < 0.05 | aipw_df$R2_m1 < 0.05
+      if (any(low_fit, na.rm = TRUE)) {
+        cat("\n  [WARNING] Some AIPW outcome models have R2 < 0.05.\n")
+      }
+      cat("\n")
     }
 
     # ============================================================================

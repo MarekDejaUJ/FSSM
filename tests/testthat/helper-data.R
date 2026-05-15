@@ -89,14 +89,35 @@
     ps <- wt$propensity
     if (is.null(ps)) ps <- wt$diagnostics$propensity_scores
     if (!is.null(ps)) propensity_scores[[pred]] <- ps
-    claims[[pred]] <- calculate_all_claims(
-      membership = mem,
-      X_star = lv[[pred]],
-      Y_star = lv$Y,
-      T_X = bottlenecks[[pred]],
-      T_Y = 75,
-      weights = wt$weights
-    )
+    if (identical(method, "aipw") && identical(wt$method, "aipw")) {
+      om <- fssm:::.fit_aipw_claim_models(
+        membership = mem,
+        T_i = as.integer(lv[[pred]] >= bottlenecks[[pred]]),
+        data = raw,
+        confounders = confounders
+      )
+      claims[[pred]] <- calculate_aipw_claims(
+        membership = mem,
+        X_star = lv[[pred]],
+        mu_Y = mem$mu_Y,
+        T_i = as.integer(lv[[pred]] >= bottlenecks[[pred]]),
+        propensity = wt$propensity,
+        outcome_models = om,
+        Y_star = lv$Y,
+        T_X = bottlenecks[[pred]],
+        T_Y = 75,
+        weights = wt$weights
+      )
+    } else {
+      claims[[pred]] <- calculate_all_claims(
+        membership = mem,
+        X_star = lv[[pred]],
+        Y_star = lv$Y,
+        T_X = bottlenecks[[pred]],
+        T_Y = 75,
+        weights = wt$weights
+      )
+    }
   }
 
   res <- list(
@@ -130,7 +151,11 @@
     boot_model = NULL,
     pls_model = NULL
   )
-  res$se <- fssm:::.analytic_se_fssm(res)
+  res$se <- if (identical(method, "aipw")) {
+    fssm:::.aipw_se_fssm(res)
+  } else {
+    fssm:::.analytic_se_fssm(res)
+  }
   class(res) <- "fssm"
   res
 }

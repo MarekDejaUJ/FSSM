@@ -8,7 +8,7 @@ delivers 80% of the weighting value; Phase 3 makes the package simulation-ready
 and publication-ready (bootstrap CIs, diagnostics); Phase 5 is the publishable
 AIPW contribution; Phase 7 adds non-parametric distribution matching.
 
-**Current status:** Phase 4 complete — Phase 5 next
+**Current status:** Phase 5 complete — Phase 6 next
 
 ---
 
@@ -316,7 +316,7 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
 
 ### Tasks
 
-- [ ] **5.1 — Create `R/fssm_aipw.R`**
+- [x] **5.1 — Create `R/fssm_aipw.R`**
   - `fit_outcome_models(mu_Y, T_i, data, confounders)`:
     - Fit `m_0(Z) = E[mu_Y | T=0, Z]` and `m_1(Z) = E[mu_Y | T=1, Z]`
     - Default: weighted GLM (binomial or beta-regression) of mu_Y on confounders,
@@ -340,14 +340,14 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
       - IF(δ) for each observation → SE = sd(IF) / sqrt(n)
       - Store in the same `$se` slot as analytic SEs from Phase 3
 
-- [ ] **5.2 — Add `outcome_model` argument to `fssm()`**
+- [x] **5.2 — Add `outcome_model` argument to `fssm()`**
   - Can be: NULL (auto-fit default GLM), formula, pre-fit model, or named list per predictor
   - Validate: if named list, names must match predictor names
   - Ignored when `method != "aipw"` (no warning, just unused)
   - Dispatch in the predictor loop: fit outcome models per construct
     (different construct → different treatment indicator → different models)
 
-- [ ] **5.3 — Wire AIPW into predictor loop**
+- [x] **5.3 — Wire AIPW into predictor loop**
   - In `fssm()`, inside the per-construct loop:
     ```r
     if (method == "aipw") {
@@ -363,7 +363,7 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
     ```
   - Store outcome model objects in fssm result for diagnostics
 
-- [ ] **5.4 — AIPW-specific diagnostics**
+- [x] **5.4 — AIPW-specific diagnostics**
   - Outcome model R² or deviance for both m_0 and m_1
   - Influence-function SE for each claim — populate `fssm_result$se` the same way
     analytic SEs do in Phase 3 (same interface, different computation)
@@ -372,7 +372,7 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
   - Add to `check_fssm()` output: new section "OUTCOME MODEL DIAGNOSTICS"
     printing R² for m_0 and m_1 per construct, and flagging poor fit (R² < 0.05)
 
-- [ ] **5.5 — Verify `bootstrap_fssm()` works with AIPW**
+- [x] **5.5 — Verify `bootstrap_fssm()` works with AIPW**
   - Bootstrap must re-fit outcome models within each replicate:
     1. Resample respondents
     2. Recompute construct scores
@@ -384,7 +384,7 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
   - Handle: outcome model convergence failure in a replicate → count as failure,
     exclude from distribution
 
-- [ ] **5.6 — Tests for Phase 5**
+- [x] **5.6 — Tests for Phase 5** — 406/406 pass, 1 raking test skipped locally because `survey` is not installed
   - `test-aipw-claims.R`:
     - `calculate_aipw_claims()` returns same-shape list as `calculate_all_claims()`
     - All claims in [0, 1]
@@ -405,7 +405,7 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
     - Named list of outcome models per predictor works
   - All Phase 1 + 2 + 3 + 4 tests still pass
 
-- [ ] **5.7 — Documentation**
+- [x] **5.7 — Documentation**
   - Roxygen2 for `fit_outcome_models`, `calculate_aipw_claims`
   - `fssm()` docs updated: `outcome_model` argument fully documented with examples
   - Vignette section: "Doubly Robust Estimation with AIPW"
@@ -414,8 +414,8 @@ methodological contribution beyond what other PLS-SEM/NCA packages offer.
     - Explain influence-function SEs and when they're preferable to bootstrap
   - `check_fssm()` docs updated for new outcome model diagnostics section
 
-- [ ] **5.8 — `devtools::check()` passes clean**
-- [ ] **5.9 — Commit and tag: `CE-phase-5-complete`**
+- [x] **5.8 — `devtools::check()` passes clean** — 0 errors, 0 warnings; 1 transient future-timestamp NOTE
+- [x] **5.9 — Commit and tag: `CE-phase-5-complete`**
 
 ### Acceptance Criteria
 
@@ -636,3 +636,4 @@ _Updated by agent after each session._
 | 2026-05-14 | 2 | 2.1 – 2.8 | Phase 2 complete. WeightIt integration, cobalt balance, 299 tests. |
 | 2026-05-15 | 3 | 3.1 – 3.13 | Phase 3 complete. Bootstrap, BCa/percentile CIs, positivity, sensitivity, analytic SEs, 346 tests, `devtools::check()` OK; committed/tagged after moving repo out of OneDrive. |
 | 2026-05-15 | 4 | 4.1 – 4.11 | Phase 4 complete. Survey raking/post-stratification, `population_margins`, `base_weights`, POP diagnostics, bootstrap support, 370 tests passing; `devtools::check()` 0 errors/0 warnings. |
+| 2026-05-15 | 5 | 5.1 – 5.9 | Phase 5 complete. AIPW propensity/outcome path, IF SEs, outcome diagnostics, formula/named model overrides, bootstrap refit support, 406 tests passing; `devtools::check()` 0 errors/0 warnings. |

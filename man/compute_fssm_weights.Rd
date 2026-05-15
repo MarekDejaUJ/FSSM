@@ -49,8 +49,8 @@ If \code{NULL} or empty, uniform weights are returned regardless of \code{method
 \item \code{"cbps"} — Covariate balancing propensity score via WeightIt (ATE).
 \item \code{"raking"} — Survey raking to known population margins (POP).
 \item \code{"poststrat"} — Post-stratification to known population strata (POP).
-}
-Phase 5 will add \code{"aipw"}.}
+\item \code{"aipw"} — Augmented IPW, used with outcome models in \code{\link[=fssm]{fssm()}} (ATE).
+}}
 
 \item{estimand}{Optional character. Only consulted for \code{method = "ebal"},
 where it must be \code{"ATE"} (default) or \code{"ATT"}. Ignored otherwise.}
@@ -61,7 +61,8 @@ winsorise the raw weights. Default \code{c(0.01, 0.99)}.}
 \item{stabilize}{Logical. Reserved for finer control of WeightIt's
 stabilisation behaviour (currently inferred from \code{method}).}
 
-\item{outcome_model}{Reserved for Phase 5 (\code{"aipw"}). Ignored otherwise.}
+\item{outcome_model}{Reserved for \code{\link[=fssm]{fssm()}} AIPW outcome models. Ignored by
+the weight dispatcher.}
 
 \item{population_margins}{Population margin specification for \code{method = "raking"} or \code{"poststrat"}. Must be a list with \code{sample} formulas and
 matching \code{population} data frames.}

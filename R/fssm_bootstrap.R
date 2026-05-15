@@ -245,6 +245,7 @@ bootstrap_fssm <- function(fssm_result,
     estimand          = x$estimand %||% NA_character_,
     population_margins = x$population_margins %||% NULL,
     base_weights      = x$base_weights %||% NULL,
+    outcome_model     = x$outcome_model %||% NULL,
     bottleneck_levels = x$bottleneck_levels,
     target_level      = x$thresholds$target_level
   )
@@ -303,7 +304,7 @@ bootstrap_fssm <- function(fssm_result,
     }
 
     use_method <- if (length(spec$confounders) == 0L &&
-                      !spec$method %in% c("raking", "poststrat")) "none" else spec$method
+                      !spec$method %in% c("raking", "poststrat", "aipw")) "none" else spec$method
 
     w_res <- tryCatch(
       suppressWarnings(
@@ -327,17 +328,40 @@ bootstrap_fssm <- function(fssm_result,
       return(out)
     }
 
-    cl_b <- tryCatch(
-      calculate_all_claims(
-        membership = mem,
-        X_star     = X_b,
-        Y_star     = Y_b,
-        T_X        = T_X,
-        T_Y        = spec$target_level,
-        weights    = w_res$weights
-      ),
-      error = function(e) NULL
-    )
+    cl_b <- tryCatch({
+      if (identical(spec$method, "aipw") && identical(w_res$method, "aipw")) {
+        T_i <- as.integer(X_b >= T_X)
+        om <- .fit_aipw_claim_models(
+          membership = mem,
+          T_i = T_i,
+          data = raw_b,
+          confounders = spec$confounders,
+          outcome_model = .select_outcome_model(spec$outcome_model, pred),
+          weights = base_b
+        )
+        calculate_aipw_claims(
+          membership = mem,
+          X_star = X_b,
+          mu_Y = mem$mu_Y,
+          T_i = T_i,
+          propensity = w_res$propensity,
+          outcome_models = om,
+          Y_star = Y_b,
+          T_X = T_X,
+          T_Y = spec$target_level,
+          weights = w_res$weights
+        )
+      } else {
+        calculate_all_claims(
+          membership = mem,
+          X_star     = X_b,
+          Y_star     = Y_b,
+          T_X        = T_X,
+          T_Y        = spec$target_level,
+          weights    = w_res$weights
+        )
+      }
+    }, error = function(e) NULL)
     if (is.null(cl_b)) {
       out$failed <- TRUE
       return(out)
@@ -413,7 +437,7 @@ bootstrap_fssm <- function(fssm_result,
       )
       if (is.null(mem)) next
       use_method <- if (length(spec$confounders) == 0L &&
-                        !spec$method %in% c("raking", "poststrat")) "none" else spec$method
+                        !spec$method %in% c("raking", "poststrat", "aipw")) "none" else spec$method
       w_res <- tryCatch(
         suppressWarnings(
           compute_fssm_weights(
@@ -432,17 +456,40 @@ bootstrap_fssm <- function(fssm_result,
         error = function(e) NULL
       )
       if (is.null(w_res)) next
-      cl_i <- tryCatch(
-        calculate_all_claims(
-          membership = mem,
-          X_star     = X_i,
-          Y_star     = Y_i,
-          T_X        = T_X,
-          T_Y        = spec$target_level,
-          weights    = w_res$weights
-        ),
-        error = function(e) NULL
-      )
+      cl_i <- tryCatch({
+        if (identical(spec$method, "aipw") && identical(w_res$method, "aipw")) {
+          T_i <- as.integer(X_i >= T_X)
+          om <- .fit_aipw_claim_models(
+            membership = mem,
+            T_i = T_i,
+            data = raw_i,
+            confounders = spec$confounders,
+            outcome_model = .select_outcome_model(spec$outcome_model, p),
+            weights = base_i
+          )
+          calculate_aipw_claims(
+            membership = mem,
+            X_star = X_i,
+            mu_Y = mem$mu_Y,
+            T_i = T_i,
+            propensity = w_res$propensity,
+            outcome_models = om,
+            Y_star = Y_i,
+            T_X = T_X,
+            T_Y = spec$target_level,
+            weights = w_res$weights
+          )
+        } else {
+          calculate_all_claims(
+            membership = mem,
+            X_star     = X_i,
+            Y_star     = Y_i,
+            T_X        = T_X,
+            T_Y        = spec$target_level,
+            weights    = w_res$weights
+          )
+        }
+      }, error = function(e) NULL)
       if (is.null(cl_i)) next
       jack[i, , p] <- c(cl_i$fuzzy$alpha, cl_i$fuzzy$epsilon,
                         cl_i$fuzzy$delta, cl_i$fuzzy$beta)

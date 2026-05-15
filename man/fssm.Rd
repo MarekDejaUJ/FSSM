@@ -13,10 +13,11 @@ fssm(
   confounders = NULL,
   nca_rep = 10000,
   method = c("gps", "binary", "ipw", "sipw", "overlap", "matching", "ebal", "cbps",
-    "raking", "poststrat", "none"),
+    "raking", "poststrat", "aipw", "none"),
   estimand = NULL,
   population_margins = NULL,
   base_weights = NULL,
+  outcome_model = NULL,
   weighting = NULL,
   alpha_threshold = 0.85,
   epsilon_threshold = 0.05,
@@ -57,6 +58,10 @@ where it must be \code{"ATE"} (default) or \code{"ATT"}.}
 \item{base_weights}{Optional numeric vector of base/sampling weights. For
 survey methods these are the starting design weights; for WeightIt-backed
 methods they are passed as sampling weights.}
+
+\item{outcome_model}{Optional outcome-model override for \code{method = "aipw"}.
+May be \code{NULL} for the default GLM, a one-sided formula, fitted model, or
+named list keyed by predictor.}
 
 \item{weighting}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} Character. Either
 \code{"gps"} (default) or \code{"binary"}. Retained for backward compatibility; new

@@ -30,8 +30,8 @@
 #   "raking"   -> Population raking weights (POP estimand)
 #   "poststrat" -> Post-stratification weights (POP estimand)
 #
-# Methods reserved for later phases (will be stopped with informative error):
-#   "aipw"                  -- Phase 5
+# Phase 5:
+#   "aipw"      -> Propensity part for augmented IPW claims (ATE)
 # ==============================================================================
 
 
@@ -66,15 +66,16 @@
 #'     \item `"cbps"` — Covariate balancing propensity score via WeightIt (ATE).
 #'     \item `"raking"` — Survey raking to known population margins (POP).
 #'     \item `"poststrat"` — Post-stratification to known population strata (POP).
+#'     \item `"aipw"` — Augmented IPW, used with outcome models in [fssm()] (ATE).
 #'   }
-#'   Phase 5 will add `"aipw"`.
 #' @param estimand Optional character. Only consulted for `method = "ebal"`,
 #'   where it must be `"ATE"` (default) or `"ATT"`. Ignored otherwise.
 #' @param trim Numeric vector of length 2 (lower, upper quantiles) used to
 #'   winsorise the raw weights. Default `c(0.01, 0.99)`.
 #' @param stabilize Logical. Reserved for finer control of WeightIt's
 #'   stabilisation behaviour (currently inferred from `method`).
-#' @param outcome_model Reserved for Phase 5 (`"aipw"`). Ignored otherwise.
+#' @param outcome_model Reserved for [fssm()] AIPW outcome models. Ignored by
+#'   the weight dispatcher.
 #' @param population_margins Population margin specification for `method =
 #'   "raking"` or `"poststrat"`. Must be a list with `sample` formulas and
 #'   matching `population` data frames.
@@ -175,8 +176,8 @@ compute_fssm_weights <- function(X_star,
   # ----------------------------------------------------------------------------
   # NULL / empty confounders -> uniform short-circuit
   # ----------------------------------------------------------------------------
-  survey_methods <- c("raking", "poststrat")
-  if (!method %in% survey_methods &&
+  methods_without_confounder_short_circuit <- c("raking", "poststrat", "aipw")
+  if (!method %in% methods_without_confounder_short_circuit &&
       (is.null(confounders) || length(confounders) == 0L)) {
     res <- .weights_uniform(n,
       note = "No confounders supplied; uniform weights returned.")
@@ -267,11 +268,15 @@ compute_fssm_weights <- function(X_star,
       trim_quantiles     = trim
     ),
 
-    "aipw" = stop(
-      "Method 'aipw' is reserved for Phase 5 of the CE branch and is ",
-      "not yet available.",
-      call. = FALSE
-    )
+    "aipw" = .phase1_require_T_X(T_X, "aipw", function() {
+      .weights_aipw_propensity(
+        X_star          = X_star,
+        T_X             = T_X,
+        confounder_df   = confounder_df,
+        trim_quantiles  = trim,
+        base_weights    = base_weights
+      )
+    })
   )
 
   res$call <- cl
