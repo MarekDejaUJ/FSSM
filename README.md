@@ -1,6 +1,6 @@
 # FSSM: Fuzzy Subjective Structure Model
 
-[![R Package](https://img.shields.io/badge/R%20Package-0.3.0-blue.svg)](https://github.com/MarekDejaUJ/FSSM) [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0) [![Lifecycle: Experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
+[![R Package](https://img.shields.io/badge/R%20Package-0.5.1-blue.svg)](https://github.com/MarekDejaUJ/FSSM) [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0) [![Lifecycle: Experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
 
 ## Overview
 
@@ -39,12 +39,20 @@ FSSM moves beyond simple "significance" to test four specific logical structures
 ## Installation
 
 ```r
-# Install development version from GitHub
 if (!requireNamespace("devtools", quietly = TRUE)) install.packages("devtools")
+
+# Stable release (core FSSM — main branch)
 devtools::install_github("MarekDejaUJ/FSSM")
+
+# CE branch — adds extended weighting methods, bootstrap CIs,
+# positivity diagnostics, sensitivity analysis, and doubly robust estimation
+devtools::install_github("MarekDejaUJ/FSSM@CE")
 
 # Runtime dependencies (required for full functionality)
 install.packages(c("seminr", "NCA", "patchwork"))
+
+# Additional dependencies for CE branch features (install as needed)
+install.packages(c("WeightIt", "cobalt", "survey", "quadprog"))
 ```
 
 ---
@@ -96,7 +104,7 @@ tam_sm <- relationships(
 tam_pls  <- estimate_pls(tam_data, tam_mm, tam_sm)
 boot_tam <- bootstrap_model(tam_pls, nboot = 500, seed = 2026)
 
-# 5. Run FSSM with GPS weighting
+# 5. Run FSSM
 result <- fssm(
   input            = boot_tam,
   target_construct = "Technology_Use",
@@ -104,7 +112,7 @@ result <- fssm(
   scales           = my_scales,
   target_level     = 85,
   confounders      = c("Age", "Gender"),  # set to NULL for uniform weights
-  weighting        = "gps",               # or "binary"
+  method           = "gps",              # or "binary", "ebal", "ipw", etc.
   pls_model        = tam_pls
 )
 
@@ -148,7 +156,7 @@ result_raw <- fssm(
   target_construct = "Technology_Use",
   target_level     = 85,
   confounders      = c("Age", "Gender"),
-  weighting        = "gps"
+  method           = "gps"
 )
 
 print(result_raw)
@@ -345,6 +353,107 @@ check_fssm(result)
 ```
 
 Both functions print a structured report and return invisibly a list of diagnostic results.
+
+---
+
+## CE Branch: Extended Causal Estimation
+
+Install the CE branch to access the features below (`devtools::install_github("MarekDejaUJ/FSSM@CE")`).
+
+### Extended Weighting Methods
+
+The `method` argument replaces the deprecated `weighting` argument and supports thirteen methods:
+
+| Method | Estimand | Notes |
+|---|:---:|---|
+| `"none"` | — | Uniform weights (association only) |
+| `"gps"` | ATE | Generalized propensity score — continuous treatment |
+| `"binary"` | ATE | Binary IPW at T_X |
+| `"ipw"` | ATE | Logistic propensity score |
+| `"sipw"` | ATE | Stabilised IPW — reduced variance |
+| `"overlap"` | ATO | Overlap weights — equipoise subpopulation |
+| `"matching"` | ATT | Matching weights — effect on the treated |
+| `"ebal"` | ATE | Entropy balancing — exact moment balance **(recommended)** |
+| `"cbps"` | ATE | Covariate balancing propensity score |
+| `"aipw"` | ATE | Doubly robust — consistent if either propensity or outcome model is correct |
+| `"raking"` | POP | Rake to known population margins |
+| `"poststrat"` | POP | Post-stratification to known strata |
+| `"kmm"` | ATE | Kernel mean matching — non-parametric distribution matching |
+
+```r
+# Entropy balancing (recommended default for CE branch)
+result <- fssm(
+  input            = boot_tam,
+  target_construct = "Technology_Use",
+  data             = tam_data,
+  scales           = my_scales,
+  target_level     = 85,
+  confounders      = c("Age", "Gender"),
+  method           = "ebal"
+)
+
+# Doubly robust — also requires no confounders to be specified as covariates
+result_dr <- fssm(..., method = "aipw")
+
+# Raking to known population margins
+result_pop <- fssm(
+  ...,
+  method            = "raking",
+  population_margins = list(
+    sample     = list(~Role, ~Discipline),
+    population = list(role_pop_df, discipline_pop_df)
+  )
+)
+```
+
+Requires `WeightIt` and `cobalt` for balance methods; `survey` for raking/post-stratification; `quadprog` for KMM.
+
+### Bootstrap Confidence Intervals
+
+`bootstrap_fssm()` wraps any `fssm()` result in a nonparametric bootstrap, re-estimating the full pipeline — weights, membership, and all four claims — within every replicate. Default CI type is bias-corrected and accelerated (BCa).
+
+```r
+boot <- bootstrap_fssm(result, R = 1000, ci_type = "bca", seed = 42,
+                        parallel = TRUE, ncores = 4)
+print(boot)    # point estimates + CIs per predictor per claim
+summary(boot)  # adds bootstrap SE, claim correlations, failure diagnostics
+plot(boot)     # faceted density plots with CI bounds overlaid
+```
+
+The returned `fssm_boot` object includes:
+
+- `boot$ci` — data frame: predictor × claim → lower, upper
+- `boot$boot_claims` — R × 4 × n_predictors array for downstream coverage analysis
+- `boot$claim_correlations` — 4×4 correlation matrix per predictor (α, ε, δ, β are not independent)
+
+### Positivity Diagnostics
+
+Inspect whether propensity score distributions overlap sufficiently between treatment groups before trusting IPW estimates:
+
+```r
+check_positivity(result)   # quintiles, extreme PS counts (<0.05 / >0.95), overlap coefficient
+plot_positivity(result)    # density overlays for T=1 and T=0 per predictor
+```
+
+### Threshold Sensitivity
+
+Reruns all four claims across a grid of outcome thresholds to quantify robustness:
+
+```r
+sens <- sensitivity_threshold(result, T_Y_grid = seq(70, 95, by = 5))
+plot_sensitivity(sens)   # claim values vs T_Y, faceted by predictor
+```
+
+### Analytic Standard Errors
+
+Every `fssm()` result on the CE branch includes fast analytical SEs alongside the claims:
+
+```r
+result$se   # data frame: predictor × claim → SE
+# δ, ε: weighted-variance formula
+# α, β: delta method
+# aipw: influence-function based
+```
 
 ---
 

@@ -1,20 +1,29 @@
-.Rproj.user
-.Rhistory
-.RData
-.Ruserdata
-.DS_Store
+# Hidden files and directories
+.*
+
+# R compiled objects
 src/*.o
 src/*.so
 *.o
 *.so
+
+# Data / temp
 *.rds
-inst/doc
-vignettes/*.html
-vignettes/*.pdf
 tam.csv
 data-raw/
-tests/integration/out/
+tree.txt
+
+# Documentation sources (keep only README)
+*.md
+!README.md
+
+# Build artefacts
+inst/doc
+vignettes/
 fssm.Rcheck/
 fssm_*.tar.gz
 check-phase*/
-tree.txt
+tests/integration/out/
+
+# R project
+*.Rproj

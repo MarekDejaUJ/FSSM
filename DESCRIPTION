@@ -1,7 +1,7 @@
 Package: fssm
 Type: Package
 Title: Fuzzy Subjective Structure Model for Causal Inference in Information Behaviour Research
-Version: 0.3.0
+Version: 0.5.1
 Date: 2026-05-13
 Authors@R: 
     person("Marek", "Deja", 
