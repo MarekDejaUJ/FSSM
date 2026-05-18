@@ -101,7 +101,11 @@ plot_sensitivity <- function(sensitivity_result) {
         estimand = x$estimand,
         trim = c(0.01, 0.99),
         population_margins = x$population_margins,
-        base_weights = x$base_weights
+        base_weights = x$base_weights,
+        kernel = (x$kmm_args %||% list(kernel = "rbf"))$kernel,
+        bandwidth = (x$kmm_args %||% list(bandwidth = "median"))$bandwidth,
+        kmm_B = (x$kmm_args %||% list(kmm_B = 1000))$kmm_B,
+        kmm_epsilon = (x$kmm_args %||% list(kmm_epsilon = 0.01))$kmm_epsilon
       ),
       error = function(e) list(weights = rep(1 / length(X_star), length(X_star)),
                                method = "none", propensity = NULL)

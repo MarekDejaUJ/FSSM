@@ -5,7 +5,8 @@
 #'   flag extreme values. Default `c(0.05, 0.95)`.
 #'
 #' @return An object of class `fssm_positivity` with propensity summaries,
-#'   extreme propensity counts, and overlap coefficients.
+#'   extreme propensity counts, overlap coefficients, and KMM weight sparsity
+#'   diagnostics when available.
 #' @export
 check_positivity <- function(fssm_result, extreme = c(0.05, 0.95)) {
   if (!inherits(fssm_result, "fssm")) {
@@ -22,9 +23,22 @@ check_positivity <- function(fssm_result, extreme = c(0.05, 0.95)) {
   rows_summary <- list()
   rows_extreme <- list()
   rows_overlap <- list()
+  rows_kernel <- list()
   messages <- character(0)
 
   for (pred in fssm_result$predictors) {
+    kdiag <- fssm_result$weight_diagnostics[[pred]] %||% NULL
+    if (!is.null(kdiag) && isTRUE(kdiag$method == "kmm")) {
+      rows_kernel[[length(rows_kernel) + 1L]] <- data.frame(
+        predictor = pred,
+        near_zero_weight_prop = kdiag$near_zero_weight_prop %||% NA_real_,
+        mmd_pre = kdiag$mmd_pre %||% NA_real_,
+        mmd_post = kdiag$mmd_post %||% NA_real_,
+        mmd_reduction = kdiag$mmd_reduction %||% NA_real_,
+        stringsAsFactors = FALSE
+      )
+    }
+
     ps <- .extract_propensity(fssm_result, pred)
     if (is.null(ps) || all(!is.finite(ps))) {
       messages <- c(messages, paste0(pred, ": propensity scores not available."))
@@ -82,6 +96,10 @@ check_positivity <- function(fssm_result, extreme = c(0.05, 0.95)) {
       "predictor", "n", "n_extreme", "prop_extreme", "lower", "upper"
     )),
     overlap = .bind_or_empty(rows_overlap, c("predictor", "overlap")),
+    kernel_weights = .bind_or_empty(rows_kernel, c(
+      "predictor", "near_zero_weight_prop", "mmd_pre", "mmd_post",
+      "mmd_reduction"
+    )),
     message = if (length(messages) == 0L) NULL else paste(messages, collapse = " ")
   )
   class(out) <- "fssm_positivity"
@@ -148,6 +166,11 @@ print.fssm_positivity <- function(x, digits = 3, ...) {
   if (nrow(x$overlap) > 0L) {
     cat("Overlap coefficients:\n")
     print(round_df(x$overlap, digits), row.names = FALSE)
+    cat("\n")
+  }
+  if (nrow(x$kernel_weights) > 0L) {
+    cat("Kernel weight sparsity:\n")
+    print(round_df(x$kernel_weights, digits), row.names = FALSE)
     cat("\n")
   }
   invisible(x)

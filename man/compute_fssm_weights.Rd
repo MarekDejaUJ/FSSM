@@ -11,13 +11,17 @@ compute_fssm_weights(
   data,
   confounders = NULL,
   method = c("none", "gps", "binary", "ipw", "sipw", "overlap", "matching", "ebal",
-    "cbps", "aipw", "raking", "poststrat"),
+    "cbps", "aipw", "raking", "poststrat", "kmm"),
   estimand = NULL,
   trim = c(0.01, 0.99),
   stabilize = FALSE,
   outcome_model = NULL,
   population_margins = NULL,
-  base_weights = NULL
+  base_weights = NULL,
+  kernel = "rbf",
+  bandwidth = "median",
+  kmm_B = 1000,
+  kmm_epsilon = 0.01
 )
 }
 \arguments{
@@ -50,6 +54,7 @@ If \code{NULL} or empty, uniform weights are returned regardless of \code{method
 \item \code{"raking"} — Survey raking to known population margins (POP).
 \item \code{"poststrat"} — Post-stratification to known population strata (POP).
 \item \code{"aipw"} — Augmented IPW, used with outcome models in \code{\link[=fssm]{fssm()}} (ATE).
+\item \code{"kmm"} — Kernel mean matching distribution weights (ATE).
 }}
 
 \item{estimand}{Optional character. Only consulted for \code{method = "ebal"},
@@ -70,6 +75,18 @@ matching \code{population} data frames.}
 \item{base_weights}{Optional numeric vector of sampling/base weights. For
 WeightIt-backed methods these are passed as sampling weights; for survey
 methods they define the starting design weights.}
+
+\item{kernel}{Character. Kernel for \code{method = "kmm"}. Currently only \code{"rbf"}
+is supported. Ignored by other methods.}
+
+\item{bandwidth}{Character or numeric. RBF bandwidth for \code{method = "kmm"}.
+\code{"median"} uses the median pairwise distance heuristic. Ignored otherwise.}
+
+\item{kmm_B}{Numeric. Upper bound on each KMM source weight. Ignored by
+non-KMM methods.}
+
+\item{kmm_epsilon}{Numeric. Sum-constraint tolerance for KMM. Ignored by
+non-KMM methods.}
 }
 \value{
 A list with the following components (the FSSM weight-provider

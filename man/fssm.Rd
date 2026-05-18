@@ -13,11 +13,15 @@ fssm(
   confounders = NULL,
   nca_rep = 10000,
   method = c("gps", "binary", "ipw", "sipw", "overlap", "matching", "ebal", "cbps",
-    "raking", "poststrat", "aipw", "none"),
+    "raking", "poststrat", "aipw", "kmm", "none"),
   estimand = NULL,
   population_margins = NULL,
   base_weights = NULL,
   outcome_model = NULL,
+  kernel = "rbf",
+  bandwidth = "median",
+  kmm_B = 1000,
+  kmm_epsilon = 0.01,
   weighting = NULL,
   alpha_threshold = 0.85,
   epsilon_threshold = 0.05,
@@ -43,7 +47,7 @@ fssm(
 
 \item{method}{Character. The causal-weighting method to use. One of \code{"gps"}
 (default), \code{"binary"}, \code{"ipw"}, \code{"sipw"}, \code{"overlap"}, \code{"matching"},
-\code{"ebal"}, \code{"cbps"}, \code{"raking"}, \code{"poststrat"}, or \code{"none"}.
+\code{"ebal"}, \code{"cbps"}, \code{"raking"}, \code{"poststrat"}, \code{"kmm"}, or \code{"none"}.
 See \code{\link[=compute_fssm_weights]{compute_fssm_weights()}} for the full
 method-to-estimand mapping. This argument supersedes the older \code{weighting}
 argument; passing both produces an error.}
@@ -62,6 +66,16 @@ methods they are passed as sampling weights.}
 \item{outcome_model}{Optional outcome-model override for \code{method = "aipw"}.
 May be \code{NULL} for the default GLM, a one-sided formula, fitted model, or
 named list keyed by predictor.}
+
+\item{kernel}{Character. Kernel for \code{method = "kmm"}. Currently only \code{"rbf"}
+is supported.}
+
+\item{bandwidth}{Character or numeric. RBF bandwidth for \code{method = "kmm"}.
+\code{"median"} uses the median pairwise distance heuristic.}
+
+\item{kmm_B}{Numeric. Upper bound on each KMM source weight.}
+
+\item{kmm_epsilon}{Numeric. Sum-constraint tolerance for KMM.}
 
 \item{weighting}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} Character. Either
 \code{"gps"} (default) or \code{"binary"}. Retained for backward compatibility; new

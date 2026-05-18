@@ -17,7 +17,7 @@
 #' @param nca_rep Integer. Number of permutations for NCA. Default 10000.
 #' @param method Character. The causal-weighting method to use. One of `"gps"`
 #'   (default), `"binary"`, `"ipw"`, `"sipw"`, `"overlap"`, `"matching"`,
-#'   `"ebal"`, `"cbps"`, `"raking"`, `"poststrat"`, or `"none"`.
+#'   `"ebal"`, `"cbps"`, `"raking"`, `"poststrat"`, `"kmm"`, or `"none"`.
 #'   See [compute_fssm_weights()] for the full
 #'   method-to-estimand mapping. This argument supersedes the older `weighting`
 #'   argument; passing both produces an error.
@@ -32,6 +32,12 @@
 #' @param outcome_model Optional outcome-model override for `method = "aipw"`.
 #'   May be `NULL` for the default GLM, a one-sided formula, fitted model, or
 #'   named list keyed by predictor.
+#' @param kernel Character. Kernel for `method = "kmm"`. Currently only `"rbf"`
+#'   is supported.
+#' @param bandwidth Character or numeric. RBF bandwidth for `method = "kmm"`.
+#'   `"median"` uses the median pairwise distance heuristic.
+#' @param kmm_B Numeric. Upper bound on each KMM source weight.
+#' @param kmm_epsilon Numeric. Sum-constraint tolerance for KMM.
 #' @param weighting `r lifecycle::badge("deprecated")` Character. Either
 #'   `"gps"` (default) or `"binary"`. Retained for backward compatibility; new
 #'   code should pass `method` instead. When supplied, `weighting` is mapped to
@@ -59,11 +65,15 @@ fssm <- function(input,
                  nca_rep = 10000,
                  method = c("gps", "binary", "ipw", "sipw", "overlap",
                             "matching", "ebal", "cbps", "raking",
-                            "poststrat", "aipw", "none"),
+                            "poststrat", "aipw", "kmm", "none"),
                  estimand = NULL,
                  population_margins = NULL,
                  base_weights = NULL,
                  outcome_model = NULL,
+                 kernel = "rbf",
+                 bandwidth = "median",
+                 kmm_B = 1000,
+                 kmm_epsilon = 0.01,
                  weighting = NULL,
                  alpha_threshold = 0.85,
                  epsilon_threshold = 0.05,
@@ -573,7 +583,11 @@ fssm <- function(input,
       estimand    = estimand,
       trim        = c(0.01, 0.99),
       population_margins = population_margins,
-      base_weights = base_weights
+      base_weights = base_weights,
+      kernel = kernel,
+      bandwidth = bandwidth,
+      kmm_B = kmm_B,
+      kmm_epsilon = kmm_epsilon
     )
 
     weights_list[[pred]] <- wt_result$weights
@@ -685,6 +699,12 @@ fssm <- function(input,
     population_margins = population_margins,
     base_weights = base_weights,
     outcome_model = outcome_model,
+    kmm_args = list(
+      kernel = kernel,
+      bandwidth = bandwidth,
+      kmm_B = kmm_B,
+      kmm_epsilon = kmm_epsilon
+    ),
     predictors = predictors,
     target_construct = target_construct,
     boot_model = if (inherits(input, "boot_seminr_model")) input else NULL,

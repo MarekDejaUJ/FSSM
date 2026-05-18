@@ -14,7 +14,8 @@ flag extreme values. Default \code{c(0.05, 0.95)}.}
 }
 \value{
 An object of class \code{fssm_positivity} with propensity summaries,
-extreme propensity counts, and overlap coefficients.
+extreme propensity counts, overlap coefficients, and KMM weight sparsity
+diagnostics when available.
 }
 \description{
 Check positivity and propensity overlap diagnostics

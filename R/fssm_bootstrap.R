@@ -246,6 +246,12 @@ bootstrap_fssm <- function(fssm_result,
     population_margins = x$population_margins %||% NULL,
     base_weights      = x$base_weights %||% NULL,
     outcome_model     = x$outcome_model %||% NULL,
+    kmm_args          = x$kmm_args %||% list(
+      kernel = "rbf",
+      bandwidth = "median",
+      kmm_B = 1000,
+      kmm_epsilon = 0.01
+    ),
     bottleneck_levels = x$bottleneck_levels,
     target_level      = x$thresholds$target_level
   )
@@ -318,7 +324,11 @@ bootstrap_fssm <- function(fssm_result,
           estimand    = spec$estimand,
           trim        = c(0.01, 0.99),
           population_margins = spec$population_margins,
-          base_weights = base_b
+          base_weights = base_b,
+          kernel = spec$kmm_args$kernel,
+          bandwidth = spec$kmm_args$bandwidth,
+          kmm_B = spec$kmm_args$kmm_B,
+          kmm_epsilon = spec$kmm_args$kmm_epsilon
         )
       ),
       error = function(e) NULL
@@ -450,7 +460,11 @@ bootstrap_fssm <- function(fssm_result,
             estimand    = spec$estimand,
             trim        = c(0.01, 0.99),
             population_margins = spec$population_margins,
-            base_weights = base_i
+            base_weights = base_i,
+            kernel = spec$kmm_args$kernel,
+            bandwidth = spec$kmm_args$bandwidth,
+            kmm_B = spec$kmm_args$kmm_B,
+            kmm_epsilon = spec$kmm_args$kmm_epsilon
           )
         ),
         error = function(e) NULL

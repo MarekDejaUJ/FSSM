@@ -8,7 +8,7 @@ delivers 80% of the weighting value; Phase 3 makes the package simulation-ready
 and publication-ready (bootstrap CIs, diagnostics); Phase 5 is the publishable
 AIPW contribution; Phase 7 adds non-parametric distribution matching.
 
-**Current status:** Phases 1–6 complete
+**Current status:** Phases 1–7 complete
 
 ---
 
@@ -525,7 +525,7 @@ the only method that matches entire distributions without specifying moment cond
 
 ### Tasks
 
-- [ ] **7.1 — Implement `.weights_kmm()` helper in `R/fssm_weights_helpers.R`**
+- [x] **7.1 — Implement `.weights_kmm()` helper in `R/fssm_weights_helpers.R`**
   - KMM solves the quadratic program:
     ```
     min_w  (1/n²) wᵀ K w  -  (2/nm) wᵀ κ
@@ -541,7 +541,7 @@ the only method that matches entire distributions without specifying moment cond
   - Returns contract-compliant list with `estimand = "ATE"` (distribution matching
     targets the full population)
 
-- [ ] **7.2 — Add KMM-specific arguments to dispatcher**
+- [x] **7.2 — Add KMM-specific arguments to dispatcher**
   - New optional arguments in `compute_fssm_weights()`:
     - `kernel = "rbf"` (future: "polynomial", "laplacian")
     - `bandwidth = "median"` (or numeric value)
@@ -549,13 +549,13 @@ the only method that matches entire distributions without specifying moment cond
     - `kmm_epsilon = 0.01` (constraint tolerance)
   - These are ignored for all non-KMM methods
 
-- [ ] **7.3 — Wire KMM into dispatcher**
+- [x] **7.3 — Wire KMM into dispatcher**
   - Add `"kmm"` to the `method` match.arg options
   - Uses binary treatment indicator like other balance methods: `T_i = 1{X_i >= T_X}`
   - KMM treats T=1 group as "source" and T=0 as "target" (or vice versa depending
     on estimand — document clearly)
 
-- [ ] **7.4 — KMM diagnostics**
+- [x] **7.4 — KMM diagnostics**
   - MMD before and after weighting (this is KMM's native diagnostic, analogous to
     SMD for entropy balancing)
   - Kernel matrix condition number (flags numerical issues)
@@ -563,12 +563,12 @@ the only method that matches entire distributions without specifying moment cond
   - Add MMD to `.common_diagnostics()` when method is KMM
   - Add to `check_fssm()` output: "MMD (pre/post-weighting): 0.42 → 0.003"
 
-- [ ] **7.5 — Verify bootstrap and positivity work with KMM**
+- [x] **7.5 — Verify bootstrap and positivity work with KMM**
   - `bootstrap_fssm()` must re-estimate kernel weights per replicate
   - `check_positivity()` should report kernel weight sparsity
     (what fraction of cases get near-zero weight)
 
-- [ ] **7.6 — Tests for Phase 7**
+- [x] **7.6 — Tests for Phase 7** — 460/460 pass, 1 survey test skipped locally because `survey` is not installed, 1 missing-quadprog branch skipped because `quadprog` is installed
   - `test-weights-kmm.R`:
     - KMM returns contract-compliant output
     - Weights are non-negative and sum approximately to n
@@ -585,7 +585,7 @@ the only method that matches entire distributions without specifying moment cond
     - Claims are in [0, 1] and differ from uniform
   - All prior tests still pass
 
-- [ ] **7.7 — Documentation**
+- [x] **7.7 — Documentation**
   - Roxygen2 for KMM-specific arguments
   - Vignette section: "Non-parametric Distribution Matching with KMM"
     - Explain when KMM is preferable (complex covariate distributions where
@@ -593,8 +593,8 @@ the only method that matches entire distributions without specifying moment cond
     - Show MMD diagnostic interpretation
     - Compare KMM vs ebal on same data
 
-- [ ] **7.8 — `devtools::check()` passes clean**
-- [ ] **7.9 — Commit and tag: `CE-phase-7-complete`**
+- [x] **7.8 — `devtools::check()` passes clean** — 0 errors, 0 warnings; 1 transient future-timestamp NOTE
+- [x] **7.9 — Commit and tag: `CE-phase-7-complete`**
 
 ### Acceptance Criteria
 
@@ -638,3 +638,4 @@ _Updated by agent after each session._
 | 2026-05-15 | 4 | 4.1 – 4.11 | Phase 4 complete. Survey raking/post-stratification, `population_margins`, `base_weights`, POP diagnostics, bootstrap support, 370 tests passing; `devtools::check()` 0 errors/0 warnings. |
 | 2026-05-15 | 5 | 5.1 – 5.9 | Phase 5 complete. AIPW propensity/outcome path, IF SEs, outcome diagnostics, formula/named model overrides, bootstrap refit support, 406 tests passing; `devtools::check()` 0 errors/0 warnings. |
 | 2026-05-15 | 6 | 6.1 – 6.10 | Phase 6 complete. Dashboard Route A/B handling, NCA_d bubbles, faceted dose response, shared legends, metadata subtitle, heatmap CIs, 428 tests passing; `devtools::check()` 0 errors/0 warnings. |
+| 2026-05-18 | 7 | 7.1 – 7.9 | Phase 7 complete. KMM weights, MMD diagnostics, bootstrap/positivity support, docs, 460 tests passing; `devtools::check()` 0 errors/0 warnings. |

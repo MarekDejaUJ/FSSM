@@ -1,0 +1,91 @@
+---
+title: "Non-parametric Distribution Matching with KMM"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Non-parametric Distribution Matching with KMM}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  eval = FALSE
+)
+```
+
+Kernel mean matching (KMM) is a non-parametric weighting method for cases where
+moment balance is too weak a diagnostic. Instead of balancing only means or
+standardized mean differences, KMM chooses weights that reduce maximum mean
+discrepancy (MMD) in a reproducing kernel Hilbert space.
+
+FSSM exposes KMM through the same `method` interface as the other CE weighting
+methods:
+
+```{r}
+library(fssm)
+
+fit_kmm <- fssm(
+  input = extracted,
+  target_construct = "Technology_Use",
+  method = "kmm",
+  confounders = c("Age", "Gender"),
+  kernel = "rbf",
+  bandwidth = "median",
+  kmm_B = 1000,
+  kmm_epsilon = 0.01
+)
+```
+
+The KMM implementation binarizes each focal construct at its bottleneck
+threshold, then matches each treatment group's encoded confounder distribution
+to the pooled covariate distribution. The resulting estimand is recorded as
+`ATE`, and the returned weights follow the FSSM weight-provider contract.
+
+## Interpreting MMD diagnostics
+
+Use `check_fssm()` to inspect whether KMM reduced MMD:
+
+```{r}
+check_fssm(fit_kmm)
+```
+
+The KMM section reports pre-weighting and post-weighting MMD. Lower
+post-weighting values indicate better distribution matching. The same section
+also reports the kernel matrix condition number and the proportion of near-zero
+source weights, which helps flag numerical instability or sparse weighting.
+
+`check_positivity()` does not require propensity scores for KMM. When KMM
+diagnostics are available, it reports kernel weight sparsity alongside the usual
+propensity-based diagnostics where those exist:
+
+```{r}
+check_positivity(fit_kmm)
+```
+
+## Comparing KMM and entropy balancing
+
+KMM is useful when confounder distributions differ in ways that simple mean
+balance can miss. Entropy balancing remains a strong default when moment balance
+is the target and weights should stay relatively smooth.
+
+```{r}
+fit_ebal <- fssm(
+  input = extracted,
+  target_construct = "Technology_Use",
+  method = "ebal",
+  confounders = c("Age", "Gender")
+)
+
+kmm_results <- extract_fssm(fit_kmm, "results")
+ebal_results <- extract_fssm(fit_ebal, "results")
+
+kmm_results[, c("Construct", "Fuzzy_Alpha", "Fuzzy_Delta")]
+ebal_results[, c("Construct", "Fuzzy_Alpha", "Fuzzy_Delta")]
+```
+
+For publication reporting, prefer KMM when the MMD reduction is meaningful and
+the resulting effective sample size remains acceptable. If KMM creates very
+sparse weights or unstable kernel diagnostics, compare against `method = "ebal"`
+or `method = "overlap"`.

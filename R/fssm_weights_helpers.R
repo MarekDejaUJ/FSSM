@@ -486,6 +486,352 @@
 
 
 # ------------------------------------------------------------------------------
+# Kernel mean matching
+# ------------------------------------------------------------------------------
+
+#' Kernel mean matching weight provider
+#'
+#' Builds `T_i = 1{X_i >= T_X}` and solves one KMM problem within each treatment
+#' group, matching that group's covariate distribution to the pooled covariate
+#' distribution. This yields ATE-oriented distribution-balancing weights.
+#'
+#' @param X_star Numeric vector of latent scores (0-100).
+#' @param T_X Numeric. Bottleneck threshold for binarisation.
+#' @param confounder_df Data frame of confounders aligned with `X_star`.
+#' @param kernel Character. Currently `"rbf"`.
+#' @param bandwidth Character `"median"` or positive numeric RBF bandwidth.
+#' @param kmm_B Numeric upper bound on individual source weights.
+#' @param kmm_epsilon Numeric sum-constraint tolerance.
+#' @param trim_quantiles Numeric vector of length 2 for winsorisation.
+#' @param min_complete Integer minimum number of complete cases.
+#'
+#' @return A list following the FSSM weight-provider contract.
+#' @keywords internal
+#' @noRd
+.weights_kmm <- function(X_star,
+                         T_X,
+                         confounder_df,
+                         kernel = "rbf",
+                         bandwidth = "median",
+                         kmm_B = 1000,
+                         kmm_epsilon = 0.01,
+                         trim_quantiles = c(0.01, 0.99),
+                         min_complete = 10L) {
+  n <- length(X_star)
+  kernel <- match.arg(kernel, c("rbf"))
+
+  if (!is.numeric(kmm_B) || length(kmm_B) != 1L ||
+      !is.finite(kmm_B) || kmm_B < 1) {
+    stop("Method 'kmm': `kmm_B` must be a finite numeric value >= 1.",
+         call. = FALSE)
+  }
+  if (!is.numeric(kmm_epsilon) || length(kmm_epsilon) != 1L ||
+      !is.finite(kmm_epsilon) || kmm_epsilon < 0 || kmm_epsilon >= 1) {
+    stop("Method 'kmm': `kmm_epsilon` must be in [0, 1).", call. = FALSE)
+  }
+
+  T_bin <- as.integer(X_star >= T_X)
+  n_treated <- sum(T_bin == 1L, na.rm = TRUE)
+  n_control <- sum(T_bin == 0L, na.rm = TRUE)
+  if (n_treated < 5L || n_control < 5L) {
+    warning(
+      "Method 'kmm': extreme imbalance (",
+      n_treated, " treated / ", n_control, " control). ",
+      "Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': extreme imbalance."))
+  }
+
+  if (is.null(confounder_df) || ncol(confounder_df) == 0L) {
+    warning(
+      "Method 'kmm': no confounders supplied. Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': no confounders."))
+  }
+
+  mf <- data.frame(.T_bin = T_bin, confounder_df, check.names = FALSE)
+  complete_idx <- stats::complete.cases(mf)
+  n_complete <- sum(complete_idx)
+  if (n_complete < min_complete) {
+    warning(
+      "Method 'kmm': only ", n_complete,
+      " complete cases. Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': insufficient complete cases."))
+  }
+
+  if (!requireNamespace("quadprog", quietly = TRUE)) {
+    stop(
+      "Method 'kmm' requires the 'quadprog' package. ",
+      "Install it with: install.packages('quadprog')",
+      call. = FALSE
+    )
+  }
+
+  mf_c <- mf[complete_idx, , drop = FALSE]
+  T_c <- mf_c$.T_bin
+  if (sum(T_c == 1L) < 5L || sum(T_c == 0L) < 5L) {
+    warning(
+      "Method 'kmm': complete cases have extreme imbalance. ",
+      "Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': complete-case imbalance."))
+  }
+
+  x_mat <- .kmm_design_matrix(mf_c[, names(confounder_df), drop = FALSE])
+  if (ncol(x_mat) == 0L) {
+    warning(
+      "Method 'kmm': no non-constant confounder columns after encoding. ",
+      "Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': no usable confounders."))
+  }
+
+  bandwidth_value <- .kmm_bandwidth(x_mat, bandwidth)
+  treated_idx <- which(T_c == 1L)
+  control_idx <- which(T_c == 0L)
+
+  fit_treated <- tryCatch(
+    .kmm_solve_source(
+      source = x_mat[treated_idx, , drop = FALSE],
+      target = x_mat,
+      bandwidth = bandwidth_value,
+      B = kmm_B,
+      epsilon = kmm_epsilon
+    ),
+    error = function(e) NULL
+  )
+  fit_control <- tryCatch(
+    .kmm_solve_source(
+      source = x_mat[control_idx, , drop = FALSE],
+      target = x_mat,
+      bandwidth = bandwidth_value,
+      B = kmm_B,
+      epsilon = kmm_epsilon
+    ),
+    error = function(e) NULL
+  )
+
+  if (is.null(fit_treated) || is.null(fit_control)) {
+    warning(
+      "Method 'kmm': quadratic program failed. Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': QP failed."))
+  }
+
+  raw_w_complete <- numeric(n_complete)
+  raw_w_complete[treated_idx] <- fit_treated$weights
+  raw_w_complete[control_idx] <- fit_control$weights
+  raw_w_complete[!is.finite(raw_w_complete) | raw_w_complete < 0] <- 0
+  if (sum(raw_w_complete) <= 0) {
+    warning(
+      "Method 'kmm': solver returned zero weights. Falling back to uniform weights.",
+      call. = FALSE
+    )
+    return(.weights_uniform(n,
+      note = "Fallback uniform weights for method = 'kmm': zero weights."))
+  }
+
+  trimmed <- .trim_weights(raw_w_complete, trim_quantiles)
+  full_w <- rep(NA_real_, n)
+  full_w[complete_idx] <- trimmed
+  if (anyNA(full_w)) {
+    full_w[is.na(full_w)] <- mean(trimmed, na.rm = TRUE)
+  }
+  full_w <- full_w / sum(full_w)
+
+  mmd_pre_treated <- .kmm_mmd(
+    source = x_mat[treated_idx, , drop = FALSE],
+    target = x_mat,
+    bandwidth = bandwidth_value
+  )
+  mmd_post_treated <- .kmm_mmd(
+    source = x_mat[treated_idx, , drop = FALSE],
+    target = x_mat,
+    source_weights = fit_treated$weights,
+    bandwidth = bandwidth_value
+  )
+  mmd_pre_control <- .kmm_mmd(
+    source = x_mat[control_idx, , drop = FALSE],
+    target = x_mat,
+    bandwidth = bandwidth_value
+  )
+  mmd_post_control <- .kmm_mmd(
+    source = x_mat[control_idx, , drop = FALSE],
+    target = x_mat,
+    source_weights = fit_control$weights,
+    bandwidth = bandwidth_value
+  )
+  mmd_pre <- mean(c(mmd_pre_treated, mmd_pre_control), na.rm = TRUE)
+  mmd_post <- mean(c(mmd_post_treated, mmd_post_control), na.rm = TRUE)
+
+  diag <- list(
+    method = "kmm",
+    kernel = kernel,
+    bandwidth = bandwidth_value,
+    bandwidth_method = if (is.character(bandwidth)) bandwidth else "numeric",
+    kmm_B = kmm_B,
+    kmm_epsilon = kmm_epsilon,
+    kmm_target = "pooled",
+    n_complete = n_complete,
+    n_missing = n - n_complete,
+    n_treated = n_treated,
+    n_control = n_control,
+    p_treated = mean(T_bin == 1L, na.rm = TRUE),
+    raw_weight_sum = sum(raw_w_complete),
+    mmd_pre = mmd_pre,
+    mmd_post = mmd_post,
+    mmd_reduction = mmd_pre - mmd_post,
+    mmd_pre_treated = mmd_pre_treated,
+    mmd_post_treated = mmd_post_treated,
+    mmd_pre_control = mmd_pre_control,
+    mmd_post_control = mmd_post_control,
+    kernel_condition_number = max(c(
+      fit_treated$condition_number,
+      fit_control$condition_number
+    ), na.rm = TRUE),
+    near_zero_weight_prop = mean(raw_w_complete < 1e-6),
+    trim_quantiles = trim_quantiles
+  )
+  diag <- .augment_common_diagnostics(full_w, diag = diag)
+
+  list(
+    weights = full_w,
+    method = "kmm",
+    estimand = "ATE",
+    propensity = NULL,
+    diagnostics = diag,
+    call = NULL
+  )
+}
+
+#' @keywords internal
+#' @noRd
+.kmm_design_matrix <- function(confounder_df) {
+  mm <- stats::model.matrix(~ . - 1, data = confounder_df)
+  mm <- as.matrix(mm)
+  if (ncol(mm) == 0L) return(mm)
+  keep <- apply(mm, 2L, function(x) stats::sd(x, na.rm = TRUE) > 1e-12)
+  mm <- mm[, keep, drop = FALSE]
+  if (ncol(mm) == 0L) return(mm)
+  mm <- scale(mm)
+  mm[!is.finite(mm)] <- 0
+  as.matrix(mm)
+}
+
+#' @keywords internal
+#' @noRd
+.kmm_bandwidth <- function(x, bandwidth = "median") {
+  if (is.character(bandwidth)) {
+    bandwidth <- match.arg(bandwidth, c("median"))
+    d <- as.numeric(stats::dist(x))
+    d <- d[is.finite(d) & d > 0]
+    if (length(d) == 0L) return(1)
+    out <- stats::median(d)
+    if (!is.finite(out) || out <= 0) 1 else out
+  } else {
+    if (!is.numeric(bandwidth) || length(bandwidth) != 1L ||
+        !is.finite(bandwidth) || bandwidth <= 0) {
+      stop("Method 'kmm': `bandwidth` must be 'median' or a positive number.",
+           call. = FALSE)
+    }
+    as.numeric(bandwidth)
+  }
+}
+
+#' @keywords internal
+#' @noRd
+.rbf_kernel <- function(x, y, bandwidth) {
+  x <- as.matrix(x)
+  y <- as.matrix(y)
+  x2 <- rowSums(x^2)
+  y2 <- rowSums(y^2)
+  d2 <- outer(x2, y2, "+") - 2 * tcrossprod(x, y)
+  d2[d2 < 0] <- 0
+  exp(-d2 / (2 * bandwidth^2))
+}
+
+#' @keywords internal
+#' @noRd
+.kmm_solve_source <- function(source, target, bandwidth, B, epsilon) {
+  ns <- nrow(source)
+  nt <- nrow(target)
+  K <- .rbf_kernel(source, source, bandwidth)
+  kappa_vec <- rowSums(.rbf_kernel(source, target, bandwidth))
+  Dmat <- 2 * K / (ns^2)
+  Dmat <- (Dmat + t(Dmat)) / 2
+  jitter <- max(1e-8, max(abs(diag(Dmat)), na.rm = TRUE) * 1e-8)
+  Dmat <- Dmat + diag(jitter, ns)
+  dvec <- 2 * kappa_vec / (ns * nt)
+
+  Amat <- cbind(
+    rep(1, ns),
+    rep(-1, ns),
+    diag(ns),
+    -diag(ns)
+  )
+  bvec <- c(
+    ns * (1 - epsilon),
+    -ns * (1 + epsilon),
+    rep(0, ns),
+    rep(-B, ns)
+  )
+
+  sol <- quadprog::solve.QP(Dmat = Dmat, dvec = dvec,
+                            Amat = Amat, bvec = bvec, meq = 0L)
+  w <- as.numeric(sol$solution)
+  w <- pmin(pmax(w, 0), B)
+  s <- sum(w)
+  if (!is.finite(s) || s <= 0) {
+    stop("KMM solver returned invalid weights.", call. = FALSE)
+  }
+  w <- w * ns / s
+  list(
+    weights = w,
+    condition_number = tryCatch(kappa(K + diag(jitter, ns)),
+                                error = function(e) NA_real_),
+    objective = sol$value
+  )
+}
+
+#' @keywords internal
+#' @noRd
+.kmm_mmd <- function(source,
+                     target,
+                     source_weights = NULL,
+                     target_weights = NULL,
+                     bandwidth) {
+  ns <- nrow(source)
+  nt <- nrow(target)
+  sw <- if (is.null(source_weights)) rep(1 / ns, ns) else source_weights
+  tw <- if (is.null(target_weights)) rep(1 / nt, nt) else target_weights
+  sw <- sw / sum(sw)
+  tw <- tw / sum(tw)
+  Kss <- .rbf_kernel(source, source, bandwidth)
+  Kst <- .rbf_kernel(source, target, bandwidth)
+  Ktt <- .rbf_kernel(target, target, bandwidth)
+  val <- as.numeric(
+    t(sw) %*% Kss %*% sw -
+      2 * t(sw) %*% Kst %*% tw +
+      t(tw) %*% Ktt %*% tw
+  )
+  sqrt(max(0, val))
+}
+
+
+# ------------------------------------------------------------------------------
 # Survey weighting: raking and post-stratification
 # ------------------------------------------------------------------------------
 

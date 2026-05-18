@@ -32,6 +32,9 @@
 #
 # Phase 5:
 #   "aipw"      -> Propensity part for augmented IPW claims (ATE)
+#
+# Phase 7:
+#   "kmm"       -> Kernel mean matching distribution weights (ATE)
 # ==============================================================================
 
 
@@ -67,6 +70,7 @@
 #'     \item `"raking"` — Survey raking to known population margins (POP).
 #'     \item `"poststrat"` — Post-stratification to known population strata (POP).
 #'     \item `"aipw"` — Augmented IPW, used with outcome models in [fssm()] (ATE).
+#'     \item `"kmm"` — Kernel mean matching distribution weights (ATE).
 #'   }
 #' @param estimand Optional character. Only consulted for `method = "ebal"`,
 #'   where it must be `"ATE"` (default) or `"ATT"`. Ignored otherwise.
@@ -82,6 +86,14 @@
 #' @param base_weights Optional numeric vector of sampling/base weights. For
 #'   WeightIt-backed methods these are passed as sampling weights; for survey
 #'   methods they define the starting design weights.
+#' @param kernel Character. Kernel for `method = "kmm"`. Currently only `"rbf"`
+#'   is supported. Ignored by other methods.
+#' @param bandwidth Character or numeric. RBF bandwidth for `method = "kmm"`.
+#'   `"median"` uses the median pairwise distance heuristic. Ignored otherwise.
+#' @param kmm_B Numeric. Upper bound on each KMM source weight. Ignored by
+#'   non-KMM methods.
+#' @param kmm_epsilon Numeric. Sum-constraint tolerance for KMM. Ignored by
+#'   non-KMM methods.
 #'
 #' @return A list with the following components (the FSSM weight-provider
 #'   contract):
@@ -141,13 +153,17 @@ compute_fssm_weights <- function(X_star,
                                  method = c("none", "gps", "binary", "ipw",
                                             "sipw", "overlap", "matching",
                                             "ebal", "cbps", "aipw",
-                                            "raking", "poststrat"),
+                                            "raking", "poststrat", "kmm"),
                                  estimand = NULL,
                                  trim = c(0.01, 0.99),
                                  stabilize = FALSE,
                                  outcome_model = NULL,
                                  population_margins = NULL,
-                                 base_weights = NULL) {
+                                 base_weights = NULL,
+                                 kernel = "rbf",
+                                 bandwidth = "median",
+                                 kmm_B = 1000,
+                                 kmm_epsilon = 0.01) {
 
   cl <- match.call()
   method <- match.arg(method)
@@ -251,6 +267,19 @@ compute_fssm_weights <- function(X_star,
         estimand        = estimand,
         trim_quantiles  = trim,
         base_weights    = base_weights
+      )
+    }),
+
+    "kmm" = .phase1_require_T_X(T_X, "kmm", function() {
+      .weights_kmm(
+        X_star          = X_star,
+        T_X             = T_X,
+        confounder_df   = confounder_df,
+        kernel          = kernel,
+        bandwidth       = bandwidth,
+        kmm_B           = kmm_B,
+        kmm_epsilon     = kmm_epsilon,
+        trim_quantiles  = trim
       )
     }),
 

@@ -595,6 +595,50 @@ check_fssm <- function(x) {
       cat("\n  Note: POP estimand describes weighted population averages, not causal effects.\n\n")
     }
 
+    has_kmm <- any(vapply(
+      x$weight_diagnostics,
+      function(d) isTRUE(d$method == "kmm") && !is.null(d$mmd_pre),
+      logical(1)
+    ))
+    if (has_kmm) {
+      cat("2d. KMM DISTRIBUTION MATCHING DIAGNOSTICS\n")
+      cat("----------------------------------------\n")
+      kmm_df <- data.frame(
+        Construct = names(x$weight_diagnostics),
+        MMD_Pre = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$mmd_pre) && is.finite(d$mmd_pre))
+            round(d$mmd_pre, 4)
+          else NA_real_
+        }, numeric(1)),
+        MMD_Post = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$mmd_post) && is.finite(d$mmd_post))
+            round(d$mmd_post, 4)
+          else NA_real_
+        }, numeric(1)),
+        MMD_Reduction = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$mmd_reduction) && is.finite(d$mmd_reduction))
+            round(d$mmd_reduction, 4)
+          else NA_real_
+        }, numeric(1)),
+        Near_Zero_Weight_Prop = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$near_zero_weight_prop) &&
+              is.finite(d$near_zero_weight_prop))
+            round(d$near_zero_weight_prop, 3)
+          else NA_real_
+        }, numeric(1)),
+        Kernel_Condition = vapply(x$weight_diagnostics, function(d) {
+          if (!is.null(d$kernel_condition_number) &&
+              is.finite(d$kernel_condition_number))
+            round(d$kernel_condition_number, 1)
+          else NA_real_
+        }, numeric(1)),
+        stringsAsFactors = FALSE
+      )
+      rownames(kmm_df) <- NULL
+      print(kmm_df, row.names = FALSE)
+      cat("\nMMD (pre/post-weighting): lower post-weighting values indicate better distribution matching.\n\n")
+    }
+
     has_aipw <- !is.null(x$outcome_diagnostics) &&
       length(x$outcome_diagnostics) > 0L
     if (has_aipw) {
