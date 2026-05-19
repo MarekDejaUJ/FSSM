@@ -28,6 +28,7 @@ Imports:
     NCA (>= 4.0.0),
     stats
 Suggests:
+    mockery,
     seminr (>= 2.3.0),
     testthat (>= 3.0.0),
     withr,

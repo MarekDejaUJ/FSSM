@@ -96,6 +96,11 @@ the corresponding \code{method} value and a \code{.Deprecated()} warning is emit
 An object of class \code{fssm} containing results, claims, weights, and diagnostics.
 The returned list includes an \code{estimand} element describing the causal
 target ("ATE", "ATT", "ATO", "POP", or \code{NA}).
+\code{nca_errors} is a named list of error message vectors keyed by context:
+\code{"significance"}, \code{"bottleneck:<pred>"}, or \code{"full_bottleneck"} — populated
+only when NCA retried or failed; empty list on clean runs.
+\code{nca_warnings} is a character vector of human-readable fallback messages
+(also emitted via \code{warning()} at runtime when non-empty).
 }
 \description{
 The main function to perform FSSM analysis. It accepts either a raw dataset (via fssm_extract)

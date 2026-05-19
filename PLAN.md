@@ -639,3 +639,4 @@ _Updated by agent after each session._
 | 2026-05-15 | 5 | 5.1 – 5.9 | Phase 5 complete. AIPW propensity/outcome path, IF SEs, outcome diagnostics, formula/named model overrides, bootstrap refit support, 406 tests passing; `devtools::check()` 0 errors/0 warnings. |
 | 2026-05-15 | 6 | 6.1 – 6.10 | Phase 6 complete. Dashboard Route A/B handling, NCA_d bubbles, faceted dose response, shared legends, metadata subtitle, heatmap CIs, 428 tests passing; `devtools::check()` 0 errors/0 warnings. |
 | 2026-05-18 | 7 | 7.1 – 7.9 | Phase 7 complete. KMM weights, MMD diagnostics, bootstrap/positivity support, docs, 460 tests passing; `devtools::check()` 0 errors/0 warnings. |
+| 2026-05-19 | bugfix | NCA-safe | [x] NCA-safe wrapper: `R/fssm_nca_safe.R` (4 helpers), 3 call sites wrapped in `fssm.R`, `nca_errors`/`nca_warnings` output slots, 477 tests pass; `devtools::check()` 0 errors/0 warnings. |

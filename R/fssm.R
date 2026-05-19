@@ -51,6 +51,11 @@
 #' @return An object of class `fssm` containing results, claims, weights, and diagnostics.
 #'   The returned list includes an `estimand` element describing the causal
 #'   target ("ATE", "ATT", "ATO", "POP", or `NA`).
+#'   `nca_errors` is a named list of error message vectors keyed by context:
+#'   `"significance"`, `"bottleneck:<pred>"`, or `"full_bottleneck"` — populated
+#'   only when NCA retried or failed; empty list on clean runs.
+#'   `nca_warnings` is a character vector of human-readable fallback messages
+#'   (also emitted via `warning()` at runtime when non-empty).
 #'
 #' @importFrom NCA nca_analysis
 #' @importFrom stats pnorm sd lm glm binomial dnorm predict residuals coef quantile complete.cases median setNames
@@ -304,16 +309,28 @@ fssm <- function(input,
   # ========================================
   nca_data <- lv_df[, c(predictors, target_construct), drop = FALSE]
 
+  nca_errors   <- list()
+  nca_warnings <- character(0)
+
   # Run NCA with permutation test for significance
-  nca_res_sig <- NCA::nca_analysis(
-    data = nca_data,
-    x = predictors,
-    y = target_construct,
+  nca_sig_safe <- .fssm_safe_nca_analysis(
+    data    = nca_data,
+    x       = predictors,
+    y       = target_construct,
     ceilings = "ce_fdh",
-    corner = 1,
+    corner  = 1,
     test.rep = nca_rep,
-    steps = 10
+    steps   = 10,
+    context = "significance"
   )
+  nca_errors$significance <- nca_sig_safe$errors
+  if (nca_sig_safe$ok) {
+    nca_res_sig <- nca_sig_safe$result
+  } else {
+    nca_res_sig <- list(tests = list(), summaries = list())
+    nca_warnings <- c(nca_warnings,
+      "NCA CE-FDH significance call failed; NCA diagnostics set to NA.")
+  }
 
   # Extract NCA statistics
   nca_stats <- data.frame(
@@ -385,7 +402,7 @@ fssm <- function(input,
     # Method 2: Run dedicated NCA analysis for this predictor and extract from table
     # Use high-precision extraction
     if (is.na(raw_threshold)) {
-      model_b <- NCA::nca_analysis(
+      model_b_safe <- .fssm_safe_nca_analysis(
         data = nca_data,
         x = pred,
         y = target_construct,
@@ -393,44 +410,52 @@ fssm <- function(input,
         corner = 1,
         bottleneck.y = "actual",
         bottleneck.x = "actual",
-        steps = c(target_level, NA)
+        steps = c(target_level, NA),
+        context = paste0("bottleneck:", pred)
       )
+      nca_errors[[paste0("bottleneck:", pred)]] <- model_b_safe$errors
+      if (!model_b_safe$ok) {
+        raw_threshold <- target_level
+        nca_warnings <- c(nca_warnings, paste0(
+          "NCA CE-FDH bottleneck failed for ", pred,
+          "; using target_level fallback for T_X."))
+      } else {
+        model_b <- model_b_safe$result
 
-      # Try to get ceiling line from this dedicated analysis
-      if (!is.null(model_b$summaries[[pred]]$lines$ce_fdh)) {
-        line_params <- model_b$summaries[[pred]]$lines$ce_fdh
-        if (length(line_params) >= 2) {
-          intercept <- line_params[1]
-          slope <- line_params[2]
-          if (!is.na(intercept) && !is.na(slope)) {
-            raw_threshold <- intercept + slope * target_level
-            ceiling_params[[pred]] <- list(intercept = intercept, slope = slope)
+        # Try to get ceiling line from this dedicated analysis
+        if (!is.null(model_b$summaries[[pred]]$lines$ce_fdh)) {
+          line_params <- model_b$summaries[[pred]]$lines$ce_fdh
+          if (length(line_params) >= 2) {
+            intercept <- line_params[1]
+            slope <- line_params[2]
+            if (!is.na(intercept) && !is.na(slope)) {
+              raw_threshold <- intercept + slope * target_level
+              ceiling_params[[pred]] <- list(intercept = intercept, slope = slope)
+            }
           }
         }
-      }
 
-      # Fallback: extract from bottleneck table
-      if (is.na(raw_threshold)) {
-        full_bn_table <- model_b$bottlenecks$ce_fdh
+        # Fallback: extract from bottleneck table
+        if (is.na(raw_threshold)) {
+          full_bn_table <- model_b$bottlenecks$ce_fdh
 
-        if (target_construct %in% colnames(full_bn_table)) {
-          y_vals <- as.numeric(as.character(full_bn_table[[target_construct]]))
-        } else {
-          y_vals <- as.numeric(as.character(full_bn_table[, 1]))
-        }
-
-        target_idx <- which(abs(y_vals - target_level) < 0.001)[1]
-
-        if (!is.na(target_idx)) {
-          # Try to extract numeric value directly first (preserves precision)
-          # Fall back to character conversion only if needed
-          bn_val <- full_bn_table[target_idx, pred]
-          if (is.numeric(bn_val)) {
-            raw_threshold <- bn_val
-          } else if (is.factor(bn_val)) {
-            raw_threshold <- suppressWarnings(as.numeric(levels(bn_val)[bn_val]))
+          if (target_construct %in% colnames(full_bn_table)) {
+            y_vals <- as.numeric(as.character(full_bn_table[[target_construct]]))
           } else {
-            raw_threshold <- suppressWarnings(as.numeric(as.character(bn_val)))
+            y_vals <- as.numeric(as.character(full_bn_table[, 1]))
+          }
+
+          target_idx <- which(abs(y_vals - target_level) < 0.001)[1]
+
+          if (!is.na(target_idx)) {
+            bn_val <- full_bn_table[target_idx, pred]
+            if (is.numeric(bn_val)) {
+              raw_threshold <- bn_val
+            } else if (is.factor(bn_val)) {
+              raw_threshold <- suppressWarnings(as.numeric(levels(bn_val)[bn_val]))
+            } else {
+              raw_threshold <- suppressWarnings(as.numeric(as.character(bn_val)))
+            }
           }
         }
       }
@@ -450,7 +475,7 @@ fssm <- function(input,
   }
 
   # Full bottleneck table for output
-  nca_full <- NCA::nca_analysis(
+  nca_full_safe <- .fssm_safe_nca_analysis(
     data = nca_data,
     x = predictors,
     y = target_construct,
@@ -458,8 +483,21 @@ fssm <- function(input,
     corner = 1,
     bottleneck.y = "actual",
     bottleneck.x = "actual",
-    steps = 20
+    steps = 20,
+    context = "full_bottleneck"
   )
+  nca_errors$full_bottleneck <- nca_full_safe$errors
+  if (nca_full_safe$ok) {
+    bottleneck_full <- nca_full_safe$result$bottlenecks$ce_fdh
+  } else {
+    bottleneck_full <- NULL
+    nca_warnings <- c(nca_warnings,
+      "NCA CE-FDH full bottleneck table failed; bottleneck_full set to NULL.")
+  }
+
+  if (length(nca_warnings) > 0) {
+    warning(paste(unique(nca_warnings), collapse = "\n"), call. = FALSE)
+  }
 
   # Package NCA results
   nca_results <- list(
@@ -467,7 +505,7 @@ fssm <- function(input,
     bottleneck_levels = bottleneck_levels,
     bottleneck_fail_counts = bottleneck_fail_counts,
     bottleneck_fail_pcts = bottleneck_fail_pcts,
-    bottleneck_full = nca_full$bottlenecks$ce_fdh,
+    bottleneck_full = bottleneck_full,
     nca_full = nca_res_sig
   )
 
@@ -674,6 +712,8 @@ fssm <- function(input,
     nca_summary = nca_results$nca_stats,
     bottleneck_levels = nca_results$bottleneck_levels,
     bottleneck_full = nca_results$bottleneck_full,
+    nca_errors    = nca_errors,
+    nca_warnings  = unique(nca_warnings),
     membership = membership_list,
     weights = weights_list,
     weight_results = weight_results,
