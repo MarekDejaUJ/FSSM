@@ -11,7 +11,8 @@ fssm_extract(
   data = NULL,
   target_construct = NULL,
   treatment_construct = NULL,
-  indicator_weighting = c("entropy", "equal")
+  indicator_weighting = c("entropy", "equal"),
+  rescaling = c("theoretical", "sample_range")
 )
 }
 \arguments{
@@ -21,7 +22,7 @@ fssm_extract(
 
 \item{scales}{Optional. A named list of min/max scales (e.g., list(PU_01=c(1,5))).
 For SEM: Required for 0-100 normalization.
-For Raw: If provided, uses theoretical rescaling; if NULL, uses observed min/max.}
+For Raw: Required when \code{rescaling = "theoretical"} (default).}
 
 \item{data}{(Optional for SEM) Raw indicator data. If NULL, extracted from model.}
 
@@ -34,6 +35,11 @@ For Raw: If provided, uses theoretical rescaling; if NULL, uses observed min/max
 \item "entropy" (default): Shannon entropy weights (more discriminating items get higher weight)
 \item "equal": Equal weights (simple mean of items)
 }}
+
+\item{rescaling}{String. Raw composite rescaling mode. \code{"theoretical"} (default)
+maps scores to 0-100 using each indicator's theoretical endpoints from
+\code{scales}; \code{"sample_range"} uses the observed composite min/max and is
+intended only for exploratory use.}
 }
 \value{
 An object of class \code{fssm_object}.
@@ -43,6 +49,6 @@ Prepares a unified FSSM object from either a PLS-SEM model or raw data.
 Implements Step 1 of the FSSM workflow:
 \itemize{
 \item PLS-SEM route: Uses outer weights + theoretical min/max rescaling (cIPMA-identical)
-\item Raw data route: Uses entropy/equal weighting + observed or theoretical rescaling
+\item Raw data route: Uses entropy/equal weighting + theoretical endpoint rescaling by default
 }
 }

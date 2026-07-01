@@ -97,7 +97,7 @@ test_that("dashboard renders across weighting method labels", {
 
 test_that("dashboard Route A IPMA uses NCA_d as bubble size", {
   x <- .dashboard_fixture("A")
-  p <- plot.fssm(
+  p <- plot(
     x,
     x_axis = "importance",
     y_axis = "performance",

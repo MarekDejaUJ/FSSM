@@ -83,22 +83,47 @@ test_that(".fssm_safe_nca_analysis retries on unique when full fails", {
 test_that("fssm() returns valid fssm object with nca_errors/nca_warnings when NCA always fails", {
   skip_if_not_installed("mockery")
   fx <- .tam_raw_fixture()
-  fail_helper <- function(data, x, y, ..., context = "nca", allow_jitter = TRUE) {
+  fail_engine <- function(score_data, predictors, target_construct, target_level,
+                          necessity_engine = "NCA", ...) {
+    bottlenecks <- stats::setNames(
+      as.list(rep(target_level, length(predictors))),
+      predictors
+    )
+    fail_counts <- stats::setNames(
+      as.list(rep(0L, length(predictors))),
+      predictors
+    )
+    fail_pcts <- stats::setNames(
+      as.list(rep(0, length(predictors))),
+      predictors
+    )
     list(
-      ok         = FALSE,
-      result     = NULL,
-      attempt    = NA_character_,
-      context    = context,
-      n_original = nrow(data),
-      n_attempt  = NA_integer_,
-      n_unique   = nrow(data),
-      errors     = list(full = "simulated NCA failure")
+      nca_results = list(
+        nca_stats = data.frame(
+          Construct = predictors,
+          NCA_d = NA_real_,
+          NCA_p_value = NA_real_,
+          Is_Necessary = FALSE,
+          stringsAsFactors = FALSE
+        ),
+        bottleneck_levels = bottlenecks,
+        bottleneck_fail_counts = fail_counts,
+        bottleneck_fail_pcts = fail_pcts,
+        bottleneck_full = NULL,
+        nca_full = list(),
+        engine = necessity_engine
+      ),
+      nca_errors = list(
+        significance = list(full = "simulated NCA failure"),
+        full_bottleneck = list(full = "simulated NCA failure")
+      ),
+      nca_warnings = "simulated NCA failure"
     )
   }
-  mockery::stub(fssm, ".fssm_safe_nca_analysis", fail_helper)
+  mockery::stub(fssm, ".fssm_run_necessity_engine", fail_engine)
   res <- suppressWarnings(
     fssm(input = fx, target_construct = "Technology_Use",
-         method = "none", nca_rep = 0)
+         method = "none", nca_rep = 0, necessity_engine = "NCA")
   )
   expect_s3_class(res, "fssm")
   expect_true(length(res$nca_errors) >= 1L)

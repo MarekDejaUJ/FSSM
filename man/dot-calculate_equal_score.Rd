@@ -4,13 +4,18 @@
 \alias{.calculate_equal_score}
 \title{Calculate Equal-Weighted Composite Score (0-100)}
 \usage{
-.calculate_equal_score(df, scales = NULL)
+.calculate_equal_score(
+  df,
+  scales = NULL,
+  rescaling = c("theoretical", "sample_range")
+)
 }
 \arguments{
 \item{df}{Data frame of indicator values for one construct.}
 
-\item{scales}{Optional. Named list of min/max for theoretical rescaling.
-If NULL, uses observed min/max.}
+\item{scales}{Optional. Named list of min/max for theoretical rescaling.}
+
+\item{rescaling}{Character. \code{"theoretical"} or \code{"sample_range"}.}
 }
 \description{
 For raw data route. Uses equal weights (simple mean) for indicators,

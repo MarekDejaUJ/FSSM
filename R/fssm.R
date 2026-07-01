@@ -14,7 +14,16 @@
 #' @param scales Optional. List of scales (required if input is a model).
 #' @param target_level Numeric. The desired level of the target construct (0-100 scale). Default is 85.
 #' @param confounders Character vector. Names of confounding variables for GPS weighting.
-#' @param nca_rep Integer. Number of permutations for NCA. Default 10000.
+#' @param nca_rep Integer. Number of permutations for the necessity test. Default 10000.
+#' @param necessity_engine Character. Necessity engine to use. `"QNCA"` is the
+#'   default; `"NCA"` keeps the legacy NCA backend.
+#' @param qnca_pi Numeric in (0, 1]. QNCA frontier tolerance. Default 1, which
+#'   reproduces the strict CE-FDH/NCA boundary.
+#' @param necessity_cores Integer. Number of cores for QNCA permutation tests.
+#'   Default 1 to avoid nested parallelism inside simulation workers.
+#' @param qnca_chunk_size Integer. Number of permutations per QNCA worker chunk.
+#' @param qnca_n_grid Integer. Number of QNCA outcome grid points for effect-size
+#'   integration when `qnca_pi < 1`.
 #' @param method Character. The causal-weighting method to use. One of `"gps"`
 #'   (default), `"binary"`, `"ipw"`, `"sipw"`, `"overlap"`, `"matching"`,
 #'   `"ebal"`, `"cbps"`, `"raking"`, `"poststrat"`, `"kmm"`, or `"none"`.
@@ -68,6 +77,11 @@ fssm <- function(input,
                  target_level = 85,
                  confounders = NULL,
                  nca_rep = 10000,
+                 necessity_engine = c("QNCA", "NCA"),
+                 qnca_pi = 1,
+                 necessity_cores = 1L,
+                 qnca_chunk_size = 100L,
+                 qnca_n_grid = 50L,
                  method = c("gps", "binary", "ipw", "sipw", "overlap",
                             "matching", "ebal", "cbps", "raking",
                             "poststrat", "aipw", "kmm", "none"),
@@ -115,6 +129,7 @@ fssm <- function(input,
   } else {
     method <- match.arg(method)
   }
+  necessity_engine <- match.arg(necessity_engine)
 
   if (method %in% c("raking", "poststrat") && is.null(population_margins)) {
     stop(
@@ -305,209 +320,29 @@ fssm <- function(input,
   }
 
   # ========================================
-  # STEP 4: NCA Analysis (cIPMA-identical)
+  # STEP 4-5: Necessity Analysis and Bottlenecks
   # ========================================
-  nca_data <- lv_df[, c(predictors, target_construct), drop = FALSE]
-
-  nca_errors   <- list()
-  nca_warnings <- character(0)
-
-  # Run NCA with permutation test for significance
-  nca_sig_safe <- .fssm_safe_nca_analysis(
-    data    = nca_data,
-    x       = predictors,
-    y       = target_construct,
-    ceilings = "ce_fdh",
-    corner  = 1,
-    test.rep = nca_rep,
-    steps   = 10,
-    context = "significance"
-  )
-  nca_errors$significance <- nca_sig_safe$errors
-  if (nca_sig_safe$ok) {
-    nca_res_sig <- nca_sig_safe$result
-  } else {
-    nca_res_sig <- list(tests = list(), summaries = list())
-    nca_warnings <- c(nca_warnings,
-      "NCA CE-FDH significance call failed; NCA diagnostics set to NA.")
-  }
-
-  # Extract NCA statistics
-  nca_stats <- data.frame(
-    Construct = predictors,
-    NCA_d = NA_real_,
-    NCA_p_value = NA_real_,
-    Is_Necessary = FALSE,
-    stringsAsFactors = FALSE
+  necessity <- .fssm_run_necessity_engine(
+    score_data = lv_df,
+    predictors = predictors,
+    target_construct = target_construct,
+    target_level = target_level,
+    necessity_engine = necessity_engine,
+    nca_rep = nca_rep,
+    qnca_pi = qnca_pi,
+    necessity_cores = necessity_cores,
+    qnca_chunk_size = qnca_chunk_size,
+    qnca_n_grid = qnca_n_grid
   )
 
-  for (i in seq_along(predictors)) {
-    pred <- predictors[i]
-
-    if (!is.null(nca_res_sig$tests[[pred]])) {
-      nca_stats$NCA_d[i] <- nca_res_sig$tests[[pred]]$ce_fdh$observed
-      nca_stats$NCA_p_value[i] <- nca_res_sig$tests[[pred]]$ce_fdh$p_value
-    } else if (!is.null(nca_res_sig$summaries[[pred]])) {
-      nca_stats$NCA_d[i] <- nca_res_sig$summaries[[pred]]$params[2]
-    }
-
-    d_val <- nca_stats$NCA_d[i]
-    p_val <- nca_stats$NCA_p_value[i]
-    if (!is.na(d_val) && !is.na(p_val)) {
-      nca_stats$Is_Necessary[i] <- (d_val >= 0.10 & p_val < 0.05)
-    }
-  }
-
-  # ========================================
-  # STEP 5: Bottleneck Analysis (cIPMA-identical)
-  # ========================================
-  # IMPORTANT: Calculate fail count IMMEDIATELY after extracting bottleneck
-  # (exactly like cIPMA) to ensure same threshold value is used
-
-  bottleneck_levels <- list()
-  bottleneck_fail_counts <- list()
-  bottleneck_fail_pcts <- list()
-  ceiling_params <- list()
-  eps <- .Machine$double.eps^0.5
-  n_cases <- nrow(lv_df)
-
-  for (pred in predictors) {
-    raw_threshold <- NA_real_
-
-    # Method 1: Try to get ceiling line parameters from NCA summaries
-    # NCA stores ceiling line as: Required_X = intercept + slope * Y
-    if (!is.null(nca_res_sig$summaries[[pred]])) {
-      smry <- nca_res_sig$summaries[[pred]]
-
-      # Try different locations where NCA might store ceiling line params
-      line_params <- NULL
-
-      if (!is.null(smry$lines$ce_fdh)) {
-        line_params <- smry$lines$ce_fdh
-      } else if (!is.null(smry$ce_fdh$line)) {
-        line_params <- smry$ce_fdh$line
-      }
-
-      if (!is.null(line_params) && length(line_params) >= 2) {
-        intercept <- line_params[1]
-        slope <- line_params[2]
-
-        if (!is.na(intercept) && !is.na(slope)) {
-          raw_threshold <- intercept + slope * target_level
-          ceiling_params[[pred]] <- list(intercept = intercept, slope = slope)
-        }
-      }
-    }
-
-    # Method 2: Run dedicated NCA analysis for this predictor and extract from table
-    # Use high-precision extraction
-    if (is.na(raw_threshold)) {
-      model_b_safe <- .fssm_safe_nca_analysis(
-        data = nca_data,
-        x = pred,
-        y = target_construct,
-        ceilings = "ce_fdh",
-        corner = 1,
-        bottleneck.y = "actual",
-        bottleneck.x = "actual",
-        steps = c(target_level, NA),
-        context = paste0("bottleneck:", pred)
-      )
-      nca_errors[[paste0("bottleneck:", pred)]] <- model_b_safe$errors
-      if (!model_b_safe$ok) {
-        raw_threshold <- target_level
-        nca_warnings <- c(nca_warnings, paste0(
-          "NCA CE-FDH bottleneck failed for ", pred,
-          "; using target_level fallback for T_X."))
-      } else {
-        model_b <- model_b_safe$result
-
-        # Try to get ceiling line from this dedicated analysis
-        if (!is.null(model_b$summaries[[pred]]$lines$ce_fdh)) {
-          line_params <- model_b$summaries[[pred]]$lines$ce_fdh
-          if (length(line_params) >= 2) {
-            intercept <- line_params[1]
-            slope <- line_params[2]
-            if (!is.na(intercept) && !is.na(slope)) {
-              raw_threshold <- intercept + slope * target_level
-              ceiling_params[[pred]] <- list(intercept = intercept, slope = slope)
-            }
-          }
-        }
-
-        # Fallback: extract from bottleneck table
-        if (is.na(raw_threshold)) {
-          full_bn_table <- model_b$bottlenecks$ce_fdh
-
-          if (target_construct %in% colnames(full_bn_table)) {
-            y_vals <- as.numeric(as.character(full_bn_table[[target_construct]]))
-          } else {
-            y_vals <- as.numeric(as.character(full_bn_table[, 1]))
-          }
-
-          target_idx <- which(abs(y_vals - target_level) < 0.001)[1]
-
-          if (!is.na(target_idx)) {
-            bn_val <- full_bn_table[target_idx, pred]
-            if (is.numeric(bn_val)) {
-              raw_threshold <- bn_val
-            } else if (is.factor(bn_val)) {
-              raw_threshold <- suppressWarnings(as.numeric(levels(bn_val)[bn_val]))
-            } else {
-              raw_threshold <- suppressWarnings(as.numeric(as.character(bn_val)))
-            }
-          }
-        }
-      }
-    }
-
-    bottleneck_levels[[pred]] <- raw_threshold
-
-    # Calculate fail count IMMEDIATELY (cIPMA-identical)
-    # This ensures we use the exact same threshold value
-    if (is.na(raw_threshold)) {
-      count_below <- 0L
-    } else {
-      count_below <- sum(lv_df[[pred]] < (raw_threshold - eps), na.rm = TRUE)
-    }
-    bottleneck_fail_counts[[pred]] <- as.integer(count_below)
-    bottleneck_fail_pcts[[pred]] <- (count_below / n_cases) * 100
-  }
-
-  # Full bottleneck table for output
-  nca_full_safe <- .fssm_safe_nca_analysis(
-    data = nca_data,
-    x = predictors,
-    y = target_construct,
-    ceilings = "ce_fdh",
-    corner = 1,
-    bottleneck.y = "actual",
-    bottleneck.x = "actual",
-    steps = 20,
-    context = "full_bottleneck"
-  )
-  nca_errors$full_bottleneck <- nca_full_safe$errors
-  if (nca_full_safe$ok) {
-    bottleneck_full <- nca_full_safe$result$bottlenecks$ce_fdh
-  } else {
-    bottleneck_full <- NULL
-    nca_warnings <- c(nca_warnings,
-      "NCA CE-FDH full bottleneck table failed; bottleneck_full set to NULL.")
-  }
+  nca_results <- necessity$nca_results
+  nca_errors <- necessity$nca_errors
+  nca_warnings <- necessity$nca_warnings
+  bottleneck_levels <- nca_results$bottleneck_levels
 
   if (length(nca_warnings) > 0) {
     warning(paste(unique(nca_warnings), collapse = "\n"), call. = FALSE)
   }
-
-  # Package NCA results
-  nca_results <- list(
-    nca_stats = nca_stats,
-    bottleneck_levels = bottleneck_levels,
-    bottleneck_fail_counts = bottleneck_fail_counts,
-    bottleneck_fail_pcts = bottleneck_fail_pcts,
-    bottleneck_full = bottleneck_full,
-    nca_full = nca_res_sig
-  )
 
   # ========================================
   # STEP 6: FSSM-Specific Calculations
@@ -590,7 +425,7 @@ fssm <- function(input,
     T_X <- bottleneck_levels[[pred]]
 
     if (is.na(T_X)) {
-      warning("NCA bottleneck not found for ", pred, ". Defaulting to target_level.")
+      warning("Necessity bottleneck not found for ", pred, ". Defaulting to target_level.")
       T_X <- target_level
     }
 
@@ -714,6 +549,9 @@ fssm <- function(input,
     bottleneck_full = nca_results$bottleneck_full,
     nca_errors    = nca_errors,
     nca_warnings  = unique(nca_warnings),
+    necessity_engine = nca_results$engine,
+    qnca_pi = if (identical(nca_results$engine, "QNCA")) qnca_pi else NA_real_,
+    necessity_cores = if (identical(nca_results$engine, "QNCA")) necessity_cores else NA_integer_,
     membership = membership_list,
     weights = weights_list,
     weight_results = weight_results,

@@ -1,8 +1,8 @@
 ^.*\.Rproj$
 ^\.Rproj\.user$
 ^data-raw$
-^\.agents$
-^\.claude$
+^\.agents($|/)
+^\.claude($|/)
 ^AGENTS\.md$
 ^CLAUDE\.md$
 ^PLAN\.md$

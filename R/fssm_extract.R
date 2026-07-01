@@ -3,19 +3,23 @@
 #' @description Prepares a unified FSSM object from either a PLS-SEM model or raw data.
 #' Implements Step 1 of the FSSM workflow:
 #' - PLS-SEM route: Uses outer weights + theoretical min/max rescaling (cIPMA-identical)
-#' - Raw data route: Uses entropy/equal weighting + observed or theoretical rescaling
+#' - Raw data route: Uses entropy/equal weighting + theoretical endpoint rescaling by default
 #'
 #' @param input Either a `boot_seminr_model` OR a `data.frame`.
 #' @param syntax (Required for Raw Data) A string defining constructs (e.g., "IM =~ item1 + item2").
 #' @param scales Optional. A named list of min/max scales (e.g., list(PU_01=c(1,5))).
 #'   For SEM: Required for 0-100 normalization.
-#'   For Raw: If provided, uses theoretical rescaling; if NULL, uses observed min/max.
+#'   For Raw: Required when `rescaling = "theoretical"` (default).
 #' @param data (Optional for SEM) Raw indicator data. If NULL, extracted from model.
 #' @param target_construct String. Name of the outcome variable (Y).
 #' @param treatment_construct String. Name of the treatment variable (X).
 #' @param indicator_weighting String. How to weight indicators for raw data route:
 #'   - "entropy" (default): Shannon entropy weights (more discriminating items get higher weight)
 #'   - "equal": Equal weights (simple mean of items)
+#' @param rescaling String. Raw composite rescaling mode. `"theoretical"` (default)
+#'   maps scores to 0-100 using each indicator's theoretical endpoints from
+#'   `scales`; `"sample_range"` uses the observed composite min/max and is
+#'   intended only for exploratory use.
 #'
 #' @return An object of class `fssm_object`.
 #' @export
@@ -25,9 +29,11 @@ fssm_extract <- function(input,
                          data = NULL,
                          target_construct = NULL,
                          treatment_construct = NULL,
-                         indicator_weighting = c("entropy", "equal")) {
+                         indicator_weighting = c("entropy", "equal"),
+                         rescaling = c("theoretical", "sample_range")) {
 
   indicator_weighting <- match.arg(indicator_weighting)
+  rescaling <- match.arg(rescaling)
 
   # ============================================================================
   # ROUTE A: PLS-SEM MODEL (Use PLS weights + Theoretical Rescaling)
@@ -54,7 +60,11 @@ fssm_extract <- function(input,
     # Rescale to 0-100 using cIPMA-identical method (theoretical min/max)
     scores_df <- .get_rescaled_scores_cipma(input, raw_data, scales)
 
-    meta <- list(type = "PLS-SEM", weighting = "Outer Weights (PLS)")
+    meta <- list(
+      type = "PLS-SEM",
+      weighting = "Outer Weights (PLS)",
+      rescaling = "theoretical"
+    )
   }
 
   # ============================================================================
@@ -71,6 +81,12 @@ fssm_extract <- function(input,
 
     if (is.null(syntax)) {
       stop("Error: Raw data requires 'syntax' to define constructs.")
+    }
+    if (identical(rescaling, "theoretical") && is.null(scales)) {
+      stop(
+        "Error: Raw data with rescaling='theoretical' requires complete `scales`.",
+        call. = FALSE
+      )
     }
 
     # Parse syntax to get construct-indicator mapping
@@ -102,17 +118,29 @@ fssm_extract <- function(input,
 
       # Calculate composite score based on weighting method
       if (indicator_weighting == "entropy") {
-        scores_list[[constr]] <- .calculate_entropy_score(item_data, scales)
+        scores_list[[constr]] <- .calculate_entropy_score(
+          item_data,
+          scales = scales,
+          rescaling = rescaling
+        )
       } else {
         # Equal weights (simple mean)
-        scores_list[[constr]] <- .calculate_equal_score(item_data, scales)
+        scores_list[[constr]] <- .calculate_equal_score(
+          item_data,
+          scales = scales,
+          rescaling = rescaling
+        )
       }
     }
 
     scores_df <- as.data.frame(scores_list)
     raw_data <- input
 
-    meta <- list(type = "Raw-Composite", weighting = weighting_label)
+    meta <- list(
+      type = "Raw-Composite",
+      weighting = weighting_label,
+      rescaling = rescaling
+    )
 
   } else {
     stop("Input must be a seminr model or a data frame.")
@@ -304,10 +332,13 @@ fssm_extract <- function(input,
 #'
 #' @param df Data frame of indicator values for one construct.
 #' @param scales Optional. Named list of min/max for theoretical rescaling.
-#'   If NULL, uses observed min/max.
+#' @param rescaling Character. `"theoretical"` or `"sample_range"`.
 #'
 #' @keywords internal
-.calculate_entropy_score <- function(df, scales = NULL) {
+.calculate_entropy_score <- function(df, scales = NULL,
+                                     rescaling = c("theoretical", "sample_range")) {
+
+  rescaling <- match.arg(rescaling)
 
   mtx <- as.matrix(df)
   original_mtx <- mtx  # Keep original for rescaling
@@ -332,13 +363,24 @@ fssm_extract <- function(input,
 
   # Diversity and weights
   d_j <- 1 - E_j
-  w_j <- d_j / sum(d_j)
+  denom <- sum(d_j)
+  if (!is.finite(denom) || denom <= 0) {
+    w_j <- rep(1 / ncol(mtx), ncol(mtx))
+  } else {
+    w_j <- d_j / denom
+  }
 
   # Weighted composite (use original values for rescaling)
   weighted_sum <- as.vector(original_mtx %*% w_j)
 
   # Rescale to 0-100
-  .rescale_composite(weighted_sum, colnames(df), scales)
+  .rescale_composite(
+    weighted_sum,
+    colnames(df),
+    scales = scales,
+    weights = w_j,
+    rescaling = rescaling
+  )
 }
 
 
@@ -349,10 +391,13 @@ fssm_extract <- function(input,
 #'
 #' @param df Data frame of indicator values for one construct.
 #' @param scales Optional. Named list of min/max for theoretical rescaling.
-#'   If NULL, uses observed min/max.
+#' @param rescaling Character. `"theoretical"` or `"sample_range"`.
 #'
 #' @keywords internal
-.calculate_equal_score <- function(df, scales = NULL) {
+.calculate_equal_score <- function(df, scales = NULL,
+                                   rescaling = c("theoretical", "sample_range")) {
+
+  rescaling <- match.arg(rescaling)
 
   mtx <- as.matrix(df)
   n_items <- ncol(mtx)
@@ -364,35 +409,84 @@ fssm_extract <- function(input,
   weighted_sum <- as.vector(mtx %*% w_j)
 
   # Rescale to 0-100
-  .rescale_composite(weighted_sum, colnames(df), scales)
+  .rescale_composite(
+    weighted_sum,
+    colnames(df),
+    scales = scales,
+    weights = w_j,
+    rescaling = rescaling
+  )
 }
 
 
 #' Rescale Composite Score to 0-100
 #'
 #' @description Helper function to rescale composite scores.
-#' Uses theoretical min/max if scales provided, otherwise observed.
+#' Uses theoretical composite endpoints by default. Observed sample-range
+#' rescaling is available only through `rescaling = "sample_range"`.
 #'
 #' @keywords internal
-.rescale_composite <- function(scores, item_names, scales = NULL) {
+.rescale_composite <- function(scores, item_names, scales = NULL, weights = NULL,
+                               rescaling = c("theoretical", "sample_range")) {
 
-  # Try to get theoretical min/max from scales
-  if (!is.null(scales)) {
-    # Find first matching item in scales
-    matched_item <- item_names[item_names %in% names(scales)][1]
+  rescaling <- match.arg(rescaling)
 
-    if (!is.na(matched_item)) {
-      min_val <- scales[[matched_item]][1]
-      max_val <- scales[[matched_item]][2]
-
-      # Rescale using theoretical range
-      rescaled <- ((scores - min_val) / (max_val - min_val)) * 100
-      rescaled <- pmax(0, pmin(100, rescaled))
-      return(rescaled)
-    }
+  if (identical(rescaling, "sample_range")) {
+    return(.rescale_composite_sample_range(scores))
   }
 
-  # Fallback: observed min/max
+  if (is.null(scales)) {
+    stop(
+      "`scales` is required for theoretical endpoint rescaling.",
+      call. = FALSE
+    )
+  }
+
+  missing_scales <- setdiff(item_names, names(scales))
+  if (length(missing_scales) > 0L) {
+    stop(
+      "Missing theoretical scales for indicator(s): ",
+      paste(missing_scales, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  if (is.null(weights)) {
+    weights <- rep(1 / length(item_names), length(item_names))
+  }
+  weights <- as.numeric(weights)
+  if (length(weights) != length(item_names) || any(!is.finite(weights))) {
+    stop("`weights` must be finite and match `item_names` length.", call. = FALSE)
+  }
+
+  endpoints <- vapply(item_names, function(item) {
+    rng <- scales[[item]]
+    if (length(rng) < 2L || any(!is.finite(as.numeric(rng[1:2])))) {
+      stop("Invalid theoretical scale for indicator `", item, "`.", call. = FALSE)
+    }
+    rng <- as.numeric(rng[1:2])
+    if (rng[2] <= rng[1]) {
+      stop(
+        "Theoretical scale max must be greater than min for indicator `",
+        item,
+        "`.",
+        call. = FALSE
+      )
+    }
+    c(min = rng[1], max = rng[2])
+  }, numeric(2))
+
+  min_val <- sum(weights * endpoints["min", ])
+  max_val <- sum(weights * endpoints["max", ])
+  if (!is.finite(min_val) || !is.finite(max_val) || max_val <= min_val) {
+    stop("Invalid theoretical composite endpoint range.", call. = FALSE)
+  }
+
+  rescaled <- ((scores - min_val) / (max_val - min_val)) * 100
+  pmax(0, pmin(100, rescaled))
+}
+
+.rescale_composite_sample_range <- function(scores) {
   min_s <- min(scores, na.rm = TRUE)
   max_s <- max(scores, na.rm = TRUE)
 
@@ -416,6 +510,9 @@ print.fssm_object <- function(x, ...) {
   cat("\n=== FSSM Data Object ===\n\n")
   cat("Type:", x$metadata$type, "\n")
   cat("Weighting:", x$metadata$weighting, "\n")
+  if (!is.null(x$metadata$rescaling)) {
+    cat("Rescaling:", x$metadata$rescaling, "\n")
+  }
   cat("Constructs:", ncol(x$scores), "\n")
   cat("Sample Size:", nrow(x$scores), "\n")
 

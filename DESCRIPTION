@@ -9,7 +9,7 @@ Authors@R:
            role = c("aut", "cre"))
 Description: Implements the Fuzzy Subjective Structure Model (FSSM), a hybrid 
     causal procedure for analyzing information behaviour in academic settings. 
-    FSSM integrates PLS-SEM sufficiency paths, NCA necessity bottlenecks, and 
+    FSSM integrates PLS-SEM sufficiency paths, QNCA/NCA necessity bottlenecks, and
     cIPMA visualization with entropy weighting for subjective measurement and 
     generalized propensity score (GPS) weighting for causal balance. The package 
     formalizes four distinct causal claims, typical sufficiency, typical necessity, 

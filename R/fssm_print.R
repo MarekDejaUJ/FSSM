@@ -77,6 +77,7 @@ print.fssm <- function(x, digits = 3, ...) {
   cat("  Number of Predictors:", length(x$predictors), "\n")
   cat("  Sample Size:         ", nrow(x$data_rescaled), "\n")
   cat("  Weighting Method:    ", .fssm_weighting_label(x), "\n")
+  cat("  Necessity Engine:    ", x$necessity_engine %||% "NCA", "\n")
   if (length(x$confounders) > 0) {
     cat("  Confounders:         ", paste(x$confounders, collapse = ", "), "\n")
   } else {
@@ -229,7 +230,8 @@ summary.fssm <- function(object, ...) {
   # 2. NCA Necessity Analysis (cIPMA-identical)
   # ============================================================================
 
-  cat("2. NCA NECESSITY ANALYSIS (cIPMA Baseline)\n")
+  engine_label <- x$necessity_engine %||% "NCA"
+  cat("2. ", engine_label, " NECESSITY ANALYSIS (cIPMA Baseline)\n", sep = "")
   cat("------------------------------------------\n")
 
   nca_cols <- c("Construct", "NCA_d", "NCA_p_value", "Bottleneck_Level",
@@ -1389,7 +1391,9 @@ check_assumptions_fssm <- function(x,
     cat("  Input type:", x$metadata$type, "\n")
   }
 
-  if (!is.null(x$scales)) {
+  rescaling_mode <- x$metadata$rescaling %||%
+    if (!is.null(x$scales)) "theoretical" else "sample_range"
+  if (identical(rescaling_mode, "theoretical")) {
     cat("  Rescaling: Theoretical min/max from scales parameter\n")
     cat("  [PASS] Theoretical rescaling provides consistent 0-100 mapping.\n")
   } else {

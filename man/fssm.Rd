@@ -12,6 +12,11 @@ fssm(
   target_level = 85,
   confounders = NULL,
   nca_rep = 10000,
+  necessity_engine = c("QNCA", "NCA"),
+  qnca_pi = 1,
+  necessity_cores = 1L,
+  qnca_chunk_size = 100L,
+  qnca_n_grid = 50L,
   method = c("gps", "binary", "ipw", "sipw", "overlap", "matching", "ebal", "cbps",
     "raking", "poststrat", "aipw", "kmm", "none"),
   estimand = NULL,
@@ -43,7 +48,21 @@ fssm(
 
 \item{confounders}{Character vector. Names of confounding variables for GPS weighting.}
 
-\item{nca_rep}{Integer. Number of permutations for NCA. Default 10000.}
+\item{nca_rep}{Integer. Number of permutations for the necessity test. Default 10000.}
+
+\item{necessity_engine}{Character. Necessity engine to use. \code{"QNCA"} is the
+default; \code{"NCA"} keeps the legacy NCA backend.}
+
+\item{qnca_pi}{Numeric in (0, 1]. QNCA frontier tolerance. Default 1, which
+reproduces the strict CE-FDH/NCA boundary.}
+
+\item{necessity_cores}{Integer. Number of cores for QNCA permutation tests.
+Default 1 to avoid nested parallelism inside simulation workers.}
+
+\item{qnca_chunk_size}{Integer. Number of permutations per QNCA worker chunk.}
+
+\item{qnca_n_grid}{Integer. Number of QNCA outcome grid points for effect-size
+integration when \code{qnca_pi < 1}.}
 
 \item{method}{Character. The causal-weighting method to use. One of \code{"gps"}
 (default), \code{"binary"}, \code{"ipw"}, \code{"sipw"}, \code{"overlap"}, \code{"matching"},

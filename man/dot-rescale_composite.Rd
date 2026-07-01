@@ -4,10 +4,17 @@
 \alias{.rescale_composite}
 \title{Rescale Composite Score to 0-100}
 \usage{
-.rescale_composite(scores, item_names, scales = NULL)
+.rescale_composite(
+  scores,
+  item_names,
+  scales = NULL,
+  weights = NULL,
+  rescaling = c("theoretical", "sample_range")
+)
 }
 \description{
 Helper function to rescale composite scores.
-Uses theoretical min/max if scales provided, otherwise observed.
+Uses theoretical composite endpoints by default. Observed sample-range
+rescaling is available only through \code{rescaling = "sample_range"}.
 }
 \keyword{internal}
